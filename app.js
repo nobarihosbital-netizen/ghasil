@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -88,7 +88,7 @@ function sessionsOf(nid, y, m){ return S.sessions[sessKey(nid,y,m)] || []; }
 function statement(nid, y, m){
   const days = sessionsOf(nid, y, m).slice().sort((a,b)=>a-b);
   if(!days.length) return '';
-  return 'تم عمل ' + days.length + ' جلسة غسيل كلوي شهر ' + MONTHS[m-1] + ' ' + y + ' يوم (' + days.join('، ') + ')';
+  return 'تم عمل ' + days.length + ' جلسة غسيل كلوي شهر ' + MONTHS[m-1] + ' ' + y + '\nيوم (' + days.join('، ') + ')';
 }
 function versionLabel(){ return 'الإصدار ' + String(APP_VERSION).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]); }
 
@@ -259,7 +259,7 @@ function viewMonthly(){
         '<div style="font-size:13px;font-weight:800;color:#1F4E5F;white-space:nowrap">'+days.length+' جلسة</div>'+
       '</div>'+
       '<div class="slots" style="margin-top:7px">'+cells.join('')+'</div>'+
-      (days.length?'<div style="font-size:11px;color:#375623;background:#F1F8EF;border-radius:8px;padding:5px 7px;margin-top:6px">'+esc(statement(p.nid,y,m))+'</div>':'')+
+      (days.length?'<div style="font-size:11px;color:#375623;background:#F1F8EF;border-radius:8px;padding:5px 7px;margin-top:6px">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</div>':'')+
     '</div>';
   }).join('');
   const yOpts = [];
@@ -517,7 +517,7 @@ function buildPrint(){
     return '<tr><td>'+(i+1)+'</td><td>'+esc(p.nid)+'</td><td style="text-align:right">'+esc(p.name)+'</td>'+
       '<td>'+MONTHS[m-1]+'</td><td>'+y+'</td>'+
       Array.from({length:15},(_,k)=>'<td>'+(days[k]||'')+'</td>').join('')+
-      '<td><b>'+days.length+'</b></td><td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m))+'</td></tr>';
+      '<td><b>'+days.length+'</b></td><td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</td></tr>';
   }).join('');
   const total = list.reduce((a,p)=>a+sessionsOf(p.nid,y,m).length,0);
   const foot = '<tr><td colspan="5"><b>الإجمالي الكلي</b></td>'+Array.from({length:15},()=>'<td></td>').join('')+
