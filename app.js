@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -753,6 +753,38 @@ function viewWelcome(){
   setupUpdates();
 })();
 
+function showToast(msg){
+  let t = document.getElementById('toast');
+  if(!t){ t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(t._tm);
+  t._tm = setTimeout(() => t.classList.remove('on'), 2200);
+}
+async function hardReload(){
+  try{ if('caches' in window){ const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } }catch(e){}
+  try{
+    if('serviceWorker' in navigator){
+      const rs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(rs.map(r => r.unregister()));
+    }
+  }catch(e){}
+  saveNav();
+  location.replace('./?u=' + Date.now() + '#' + route);
+}
+async function headerUpdate(){
+  showToast('بيفحص التحديث…');
+  try{
+    const r = await fetch('index.html?nocache=' + Date.now(), { cache:'no-store' });
+    const html = await r.text();
+    const m = html.match(/app\.js\?v=(\d+)/);
+    const remote = m ? parseInt(m[1], 10) : APP_VERSION;
+    if(remote > APP_VERSION){ showToast('فيه نسخة جديدة (' + remote + ') — بحدّث…'); await hardReload(); return; }
+    showToast('إنت على آخر إصدار (' + APP_VERSION + ')');
+  }catch(e){
+    await hardReload();
+  }
+}
 async function forceUpdate(){
   try{
     if('caches' in window){ const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); }
@@ -775,6 +807,8 @@ function showUpdateBar(){
   document.body.appendChild(bar);
 }
 function setupUpdates(){
+  const btn = document.getElementById('btnUpd');
+  if(btn) btn.addEventListener('click', headerUpdate);
   if(!('serviceWorker' in navigator)) return;
   const hadController = !!navigator.serviceWorker.controller;
   let reloaded = false;
