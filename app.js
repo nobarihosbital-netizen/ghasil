@@ -138,7 +138,8 @@ function viewPatients(){
     const st = statusOf(p);
     return '<div class="rowline" data-act="edit" data-id="'+p.id+'">'+
       '<div style="min-width:0"><div class="nm">'+esc(p.name)+'</div>'+
-      '<div class="meta">'+esc(p.nid)+' · '+esc(p.user||'بدون يوزر')+' · '+(p.end?('ينتهي '+fmt(p.end)):'بدون تاريخ')+'</div></div>'+
+      '<div class="meta">'+esc(p.nid)+' · '+esc(p.user||'بدون يوزر')+' · '+(p.end?('ينتهي '+fmt(p.end)):'بدون تاريخ')+'</div>'+
+      (p.notes?'<div class="meta" style="color:#2E7D32">'+esc(p.notes)+'</div>':'')+'</div>'+
       '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
   }).join('');
   return ''+
@@ -186,6 +187,10 @@ function patientForm(id){
       '<div><label>سبب الخروج</label><select id="f_xreason"><option value="">— لا يوجد —</option>'+
         EXIT_REASONS.map(r => '<option value="'+r+'"'+(p.exitReason===r?' selected':'')+'>'+r+'</option>').join('')+
       '</select></div>'+
+    '</div>'+
+    '<div class="btns" style="margin-top:12px">'+
+      '<button class="btn teal wide" data-act="pickPdf">📄 ارفع القرار PDF واستخرج البيانات</button>'+
+      (id?'<button class="btn ghost wide" data-act="openPdf" data-id="'+id+'">فتح قرار الـPDF المحفوظ</button>':'')+
     '</div>'+
     '<div class="btns" style="margin-top:14px">'+
       '<button class="btn wide" data-act="savePatient" data-id="'+(id||'')+'">حفظ</button>'+
@@ -433,6 +438,9 @@ document.addEventListener('click', e => {
   else if(a==='closeModal'){ closeModal(); }
   else if(a==='pfilter'){ ui.pfilter = el.dataset.f; render(); }
   else if(a==='afilter'){ ui.afilter = el.dataset.f; render(); }
+  else if(a==='pickPdf'){ pickDecisionPdf(); }
+  else if(a==='saveDecision'){ saveDecisionPatient(); }
+  else if(a==='openPdf'){ openPatientPdf(+el.dataset.id); }
   else if(a==='slot'){ slotPick(el.dataset.nid, +el.dataset.i); }
   else if(a==='saveSlot'){ saveSlot(el.dataset.nid, +el.dataset.i); }
   else if(a==='clearSlot'){ clearSlot(el.dataset.nid, +el.dataset.i); }
@@ -710,3 +718,185 @@ function viewWelcome(){
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
   }
 })();
+
+/* ================= رفع قرار PDF واستخراج البيانات ================= */
+const AR_DIGITS = {'٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9'};
+const GLYPH_MAP = { '%':'لم', '$':'لم', '5':'لا', 'I':'لا', 'H':'لا', '|':'لا' };
+function fixArabic(t){
+  if(!t) return '';
+  let s = String(t).replace(/[\u200e\u200f\u202a-\u202e\u061c]/g, '');
+  s = s.replace(/[٠-٩]/g, d => AR_DIGITS[d] || d);
+  s = s.split(/(\d+)/).map(part => /^\d+$/.test(part) ? part : part.replace(/[%$5IH|]/g, c => GLYPH_MAP[c] || c)).join('');
+  return s.split('\n').map(l => l.replace(/[ \t]+/g, ' ').trim()).join('\n');
+}
+function pdfDb(){
+  return new Promise((res, rej) => {
+    const rq = indexedDB.open('ghasil_pdf', 1);
+    rq.onupgradeneeded = () => { const db = rq.result; if(!db.objectStoreNames.contains('files')) db.createObjectStore('files'); };
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+}
+async function pdfPut(key, blob){ const db = await pdfDb(); return new Promise((res, rej) => { const tx = db.transaction('files','readwrite'); tx.objectStore('files').put(blob, key); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+async function pdfGet(key){ const db = await pdfDb(); return new Promise((res, rej) => { const tx = db.transaction('files','readonly'); const rq = tx.objectStore('files').get(key); rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); }); }
+
+async function extractPdfText(file){
+  if(typeof pdfjsLib === 'undefined') throw new Error('مكتبة قراءة الـPDF مش محمّلة');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+  const out = [];
+  for(let i=1; i<=Math.min(pdf.numPages, 5); i++){
+    const page = await pdf.getPage(i);
+    const tc = await page.getTextContent();
+    const lines = [];
+    tc.items.forEach(it => {
+      if(!it.str || !it.str.trim()) return;
+      const y = Math.round(it.transform[5]);
+      let ln = lines.find(l => Math.abs(l.y - y) <= 4);
+      if(!ln){ ln = { y:y, items:[] }; lines.push(ln); }
+      ln.items.push(it);
+    });
+    lines.sort((a,b) => b.y - a.y);
+    out.push(lines.map(l => l.items.sort((a,b) => b.transform[4] - a.transform[4]).map(it => it.str).join(' ')).join('\n'));
+  }
+  return { text: out.join('\n'), pages: pdf.numPages };
+}
+
+function parseDecision(raw){
+  const fixed = fixArabic(raw);
+  const rev = fixed.split(/\s+/).filter(Boolean).reverse().join(' ');
+  const res = { ok:false, fields:{}, notes:[], warnings:[], raw:fixed };
+  const digits = s => (s||'').replace(/[^\d]/g,'');
+  const first = (pats, src) => { for(const p of pats){ const m = src.match(p); if(m) return m; } return null; };
+  const tryBoth = pats => first(pats, fixed) || first(pats, rev);
+  let m;
+
+  m = tryBoth([/(\d{6,})\s*لسنة/, /رقم\s*(\d{6,})/, /لسنة\s*(\d{6,})/]);
+  if(m) res.fields.dec = digits(m[1]);
+
+  m = tryBoth([/القومي\s*(\d{14})/, /(\d{14})/]);
+  if(m) res.fields.nid = digits(m[1]);
+
+  const BAD = /بالم|علاج|استكمال|المواطن|الادارة|توصية|قرار|الرقم|المذكور|ادناه/;
+  const lines = fixed.split('\n');
+  for(const rawLine of lines){
+    for(const cand of [rawLine, rawLine.split(/\s+/).reverse().join(' ')]){
+      if(cand.indexOf('/') < 0) continue;
+      const mm = cand.match(/المواطن\s*\/?\s*([\u0621-\u064A]+(?:\s+[\u0621-\u064A]+){1,5})/);
+      if(!mm) continue;
+      let nm2 = mm[1].split(/\s+(?:من|فشل|بمستشفى|بقسم)\s+/)[0].trim();
+      const w = nm2.split(/\s+/);
+      if(w.length >= 2 && w.length <= 5 && !BAD.test(nm2)){ res.fields.name = nm2; break; }
+    }
+    if(res.fields.name) break;
+  }
+
+  m = tryBoth([/يبدأ\s*من\s*(\d{1,2}\/\d{1,2}\/\d{4})/, /(\d{1,2}\/\d{1,2}\/\d{4})/]);
+  let startISO = '';
+  if(m){
+    const parts = m[1].split('/');
+    startISO = parts[2] + '-' + String(+parts[1]).padStart(2,'0') + '-' + String(+parts[0]).padStart(2,'0');
+    res.fields.start = startISO;
+  }
+
+  m = tryBoth([/(\d{2,3})\s*يوم/]);
+  const days = m ? +m[1] : 0;
+  if(startISO && days){
+    const d0 = new Date(startISO + 'T00:00:00');
+    d0.setDate(d0.getDate() + days - 1);
+    res.fields.end = d0.getFullYear() + '-' + String(d0.getMonth()+1).padStart(2,'0') + '-' + String(d0.getDate()).padStart(2,'0');
+    res.notes.push('المدة ' + days + ' يوم خارجي');
+  }
+
+  m = tryBoth([/اقصي\s+([\u0621-\u064A]+)\s+جلسات/, /([\u0621-\u064A]+)\s+جلسات\s+اسبوع/]);
+  if(m) res.notes.push('حد أقصى ' + m[1] + ' جلسات أسبوعياً');
+  m = tryBoth([/(\d{2,3})\s*جلسه\s*في\s*سنة/, /(\d{2,3})\s*جلسه/]);
+  if(m) res.notes.push('حد أقصى ' + m[1] + ' جلسة في السنة');
+  m = tryBoth([/الشهري[ةه]\s*عن\s*(\d{3,6})/, /الشهري[ةه][^0-9]{0,25}(\d{3,6})/, /(\d{3,6})\s*جم\s*شامل/]);
+  if(m) res.notes.push('التكلفة الشهرية ' + m[1] + ' جم شامل');
+  m = tryBoth([/الدوائي[^0-9]{0,25}(\d{4,6})/]);
+  if(m) res.notes.push('كود العلاج الدوائي ' + m[1]);
+  m = tryBoth([/بمستشفى\s+([\u0621-\u064A]+)/, /مستشفى\s+([\u0621-\u064A]+)/]);
+  if(m) res.notes.push('المستشفى: ' + m[1]);
+
+  const isDecision = /توصية|القومي|المجالس الطبية|جلسات|قرار/.test(fixed);
+  res.ok = !!(isDecision && res.fields.nid);
+  if(!isDecision) res.warnings.push('الملف مش باين إنه قرار علاج (مفيش كلمات زي «توصية» أو «الرقم القومي»).');
+  if(!res.fields.nid) res.warnings.push('مقدرتش أطلع الرقم القومي — اكتبه بنفسك.');
+  if(!res.fields.dec) res.warnings.push('مقدرتش أطلع رقم القرار — اكتبه بنفسك.');
+  if(!res.fields.name) res.warnings.push('الاسم مش واضح في الملف — اكتبه بنفسك.');
+  res.fields.notes = res.notes.join(' · ');
+  return res;
+}
+
+let pendingPdf = null;
+function pickDecisionPdf(){
+  const el = document.createElement('input');
+  el.type = 'file'; el.accept = 'application/pdf,.pdf';
+  el.onchange = async () => {
+    const f = el.files && el.files[0];
+    if(!f) return;
+    openModal('<h3>بقرأ القرار…</h3><div class="sub">'+esc(f.name)+'</div><div class="empty">لحظة</div>');
+    try{
+      const got = await extractPdfText(f);
+      const p = parseDecision(got.text);
+      pendingPdf = f;
+      showDecisionPreview(p, f.name, got.pages);
+    }catch(e){
+      openModal('<h3>مش قادر أقرأ الملف</h3>'+
+        '<div class="sub">'+esc(e.message||'خطأ')+'</div>'+
+        '<div class="card">تأكد إنه PDF فيه نص (مش صورة ممسوحة). لو صورة، اكتب البيانات بإيدك.</div>'+
+        '<div class="btns"><button class="btn" data-act="closeModal">تمام</button></div>');
+    }
+  };
+  el.click();
+}
+function showDecisionPreview(p, fname, pages){
+  const f = p.fields;
+  openModal(
+    '<h3>معاينة القرار</h3>'+
+    '<div class="sub">'+esc(fname)+' · '+pages+' صفحة'+(p.ok?' · اتقرأ':' · محتاج مراجعة')+'</div>'+
+    (p.warnings.length ? '<div class="card" style="border-color:#E0B4B4;background:#FFF6F6;color:#8A1F1F;font-size:12px">'+p.warnings.map(esc).join('<br>')+'</div>' : '')+
+    '<label>الاسم</label><input type="text" id="d_name" value="'+esc(f.name||'')+'">'+
+    '<label>الرقم القومي</label><input type="text" id="d_nid" inputmode="numeric" value="'+esc(f.nid||'')+'">'+
+    '<div class="grid2">'+
+      '<div><label>بداية القرار</label><input type="date" id="d_start" value="'+esc(f.start||'')+'"></div>'+
+      '<div><label>انتهاء القرار</label><input type="date" id="d_end" value="'+esc(f.end||'')+'"></div>'+
+    '</div>'+
+    '<label>رقم القرار</label><input type="text" id="d_dec" inputmode="numeric" value="'+esc(f.dec||'')+'">'+
+    '<label>ملاحظات القرار</label><textarea id="d_notes" rows="3">'+esc(f.notes||'')+'</textarea>'+
+    '<div class="sub" style="margin-top:8px">راجع الأرقام قبل الحفظ — رقم القرار والتواريخ بتتقرأ من طبقة نص الـPDF وممكن تحتاج تصحيح.</div>'+
+    '<div class="btns" style="margin-top:10px">'+
+      '<button class="btn wide" data-act="saveDecision">حفظ المريض مع القرار</button>'+
+      '<button class="btn ghost" data-act="closeModal">إلغاء</button>'+
+    '</div>'
+  );
+}
+async function saveDecisionPatient(){
+  const g = id => { const el = $('#'+id); return el ? el.value.trim() : ''; };
+  const name = g('d_name'), nid = code(g('d_nid'));
+  if(!name || !nid){ alert('الاسم والرقم القومي مطلوبين'); return; }
+  const existing = S.patients.find(p => p.nid === nid);
+  const obj = { name, nid, start:g('d_start'), end:g('d_end'), dec:code(g('d_dec')), notes:g('d_notes'),
+                user:'', pwd:'', mobile:'', exitDate:'', exitReason:'' };
+  let id;
+  if(existing){ Object.assign(existing, obj); id = existing.id; }
+  else { obj.id = nextId(); S.patients.push(obj); id = obj.id; }
+  save();
+  if(pendingPdf){
+    try{ await pdfPut('p'+id, pendingPdf); }catch(e){}
+    pendingPdf = null;
+  }
+  closeModal(); go('patients');
+  alert('تم حفظ المريض' + (existing ? ' (اتحدّث)' : ''));
+}
+async function openPatientPdf(id){
+  try{
+    const blob = await pdfGet('p'+id);
+    if(!blob){ alert('مفيش قرار PDF محفوظ للمريض ده'); return; }
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }catch(e){ alert('مش قادر أفتح الملف'); }
+}

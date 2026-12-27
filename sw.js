@@ -1,5 +1,5 @@
-const CACHE = 'ghasil-v3';
-const FILES = ['./','./index.html','./style.css','./app.js','./xlsx.full.min.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const CACHE = 'ghasil-v4';
+const FILES = ['./','./index.html','./style.css','./app.js','./xlsx.full.min.js','./vendor/pdf.min.js','./vendor/pdf.worker.min.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
 });
