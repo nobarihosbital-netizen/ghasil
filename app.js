@@ -1,0 +1,701 @@
+'use strict';
+/* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
+const KEY = 'ghasil_v1';
+const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
+const DEFAULT_SETTINGS = {
+  header1: 'محاسب محمد سيد عبدالسلام 01111408856',
+  header2: 'إدارة الحاج عيد ابو جبل',
+  version: 1
+};
+let S = null;
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+function todayISO(){ const d = new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+function fmt(iso){ if(!iso) return '—'; const p = String(iso).slice(0,10).split('-'); if(p.length!==3) return iso; return p[2]+'/'+p[1]+'/'+p[0]; }
+function fmtShort(iso){ if(!iso) return ''; const p = String(iso).slice(0,10).split('-'); return p[2]+'/'+p[1]; }
+function isoOf(y,m,d){ return y+'-'+pad(m)+'-'+pad(d); }
+function lastDay(y,m){ return new Date(y, m, 0).getDate(); }
+function parseAnyDate(v){
+  if(!v) return '';
+  if(v instanceof Date){ return v.getFullYear()+'-'+pad(v.getMonth()+1)+'-'+pad(v.getDate()); }
+  if(typeof v === 'number'){ const d = new Date(Math.round((v - 25569) * 86400 * 1000)); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+  const t = String(v).trim().replace(/\./g,'');
+  let m = t.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if(m) return m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]);
+  m = t.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if(m) return m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]);
+  return '';
+}
+function txt(v){ return v==null ? '' : String(v).replace(/\s+/g,' ').trim(); }
+function code(v){ if(v==null) return ''; let t = String(v).replace(/\s+/g,''); t = t.replace(/\.0+$/,''); return t; }
+function phone(v){ let d = code(v); if(d.length===10 && d[0]==='1') d = '0'+d; return d; }
+
+/* ---------- state ---------- */
+function blankState(){
+  return { v:1, patients:[], archive:[], renew:[], gov:[], sessions:{}, settings:Object.assign({}, DEFAULT_SETTINGS) };
+}
+function load(){
+  try{ const raw = localStorage.getItem(KEY); S = raw ? JSON.parse(raw) : blankState(); }
+  catch(e){ S = blankState(); }
+  if(!S.patients) S = blankState();
+  S.settings = Object.assign({}, DEFAULT_SETTINGS, S.settings || {});
+  if(!S.sessions) S.sessions = {};
+  return S;
+}
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ alert('مساحة التخزين على التليفون مليانة — نزّل نسخة احتياطية'); } }
+
+function nextId(){ return S.patients.reduce((a,p)=>Math.max(a, p.id||0), 0) + 1; }
+
+/* ---------- computed ---------- */
+function statusOf(p){
+  if(p.exitReason) return { k:'exit', label:'خارج', cls:'p-exit' };
+  if(!p.end) return { k:'none', label:'بدون قرار', cls:'p-none' };
+  const t = todayISO();
+  if(p.end < t) return { k:'exp', label:'منتهي', cls:'p-exp' };
+  const dl = Math.round((new Date(p.end) - new Date(t)) / 86400000);
+  if(dl <= 30) return { k:'near', label:'قرب ينتهي', cls:'p-near' };
+  return { k:'ok', label:'سليم', cls:'p-saleem' };
+}
+function daysLeft(p){ if(!p.end) return null; return Math.round((new Date(p.end) - new Date(todayISO())) / 86400000); }
+function govOf(nid){ const g = S.gov.find(x => x.nid === nid); return g ? g.g : ''; }
+function activePatients(){ return S.patients.filter(p => !p.exitReason); }
+function activeInMonth(y, m){
+  const first = isoOf(y, m, 1), last = isoOf(y, m, lastDay(y, m));
+  return S.patients.filter(p => {
+    if(p.exitReason && p.exitDate && p.exitDate < first) return false;
+    if(p.start && p.start > last) return false;
+    if(p.end && p.end < first) return false;
+    return true;
+  });
+}
+function sessKey(nid, y, m){ return nid+'|'+y+'|'+m; }
+function sessionsOf(nid, y, m){ return S.sessions[sessKey(nid,y,m)] || []; }
+function statement(nid, y, m){
+  const days = sessionsOf(nid, y, m).slice().sort((a,b)=>a-b);
+  if(!days.length) return '';
+  return 'تم عمل ' + days.length + ' جلسة شهر ' + MONTHS[m-1] + ' ' + y + ' ويوم (' + days.join('، ') + ')';
+}
+function versionLabel(){ const n = S.settings.version || 1; return 'الإصدار ' + String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]); }
+
+/* ---------- modal ---------- */
+function openModal(html){ $('#modalBody').innerHTML = html; $('#modal').classList.remove('hidden'); }
+function closeModal(){ $('#modal').classList.add('hidden'); $('#modalBody').innerHTML = ''; }
+$('#modal').addEventListener('click', e => { if(e.target.id === 'modal') closeModal(); });
+
+/* ---------- router ---------- */
+const TABS = [
+  { id:'patients',  ic:'👥', l:'المرضى' },
+  { id:'monthly',   ic:'🗓️', l:'تقرير شهري' },
+  { id:'decisions', ic:'⏳', l:'القرارات' },
+  { id:'more',      ic:'☰',  l:'المزيد' }
+];
+let route = 'patients';
+let ui = { pq:'', pfilter:'all', mY:new Date().getFullYear(), mM:new Date().getMonth()+1, sq:'', afilter:'all' };
+
+function go(r){ route = r; window.scrollTo(0,0); render(); }
+function renderTabs(){
+  $('#tabs').innerHTML = TABS.map(t =>
+    '<button data-act="go" data-r="'+t.id+'" class="'+(route===t.id?'on':'')+'"><span class="ic">'+t.ic+'</span>'+t.l+'</button>'
+  ).join('');
+}
+function render(){
+  renderTabs();
+  $('#ver').textContent = versionLabel();
+  const v = $('#view');
+  if(route==='patients') v.innerHTML = viewPatients();
+  else if(route==='monthly') v.innerHTML = viewMonthly();
+  else if(route==='decisions') v.innerHTML = viewDecisions();
+  else if(route==='more') v.innerHTML = viewMore();
+  else if(route==='gov') v.innerHTML = viewGov();
+  else if(route==='archive') v.innerHTML = viewArchive();
+  else if(route==='renew') v.innerHTML = viewRenew();
+  else if(route==='search') v.innerHTML = viewSearch();
+  else if(route==='dash') v.innerHTML = viewDash();
+  else if(route==='settings') v.innerHTML = viewSettings();
+  else v.innerHTML = viewPatients();
+}
+
+/* ---------- patients ---------- */
+function filteredPatients(){
+  const q = ui.pq.trim();
+  let list = S.patients.slice();
+  if(ui.pfilter==='active') list = list.filter(p => !p.exitReason);
+  else if(ui.pfilter!=='all') list = list.filter(p => statusOf(p).k === ui.pfilter);
+  if(q){
+    list = list.filter(p => (p.name||'').includes(q) || (p.nid||'').includes(q) || (p.user||'').includes(q));
+  }
+  return list;
+}
+function viewPatients(){
+  const all = S.patients, act = activePatients();
+  const c = k => all.filter(p => statusOf(p).k === k).length;
+  const list = filteredPatients();
+  const rows = list.slice(0, 300).map(p => {
+    const st = statusOf(p);
+    return '<div class="rowline" data-act="edit" data-id="'+p.id+'">'+
+      '<div style="min-width:0"><div class="nm">'+esc(p.name)+'</div>'+
+      '<div class="meta">'+esc(p.nid)+' · '+esc(p.user||'بدون يوزر')+' · '+(p.end?('ينتهي '+fmt(p.end)):'بدون تاريخ')+'</div></div>'+
+      '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
+  }).join('');
+  return ''+
+  '<div class="kpis">'+
+    kpi('إجمالي', all.length, 'blue')+kpi('شغالين', act.length, 'green')+
+    kpi('سليم', c('ok'), 'green')+kpi('قرب ينتهي', c('near'), 'amber')+
+    kpi('منتهي', c('exp'), 'red')+kpi('خارج', c('exit'), 'grey')+
+  '</div>'+
+  '<div class="searchbar"><input type="text" id="pq" placeholder="ابحث بالاسم أو الرقم القومي أو اليوزر" value="'+esc(ui.pq)+'"></div>'+
+  '<div class="btns" style="margin-bottom:10px">'+
+    chip('all','الكل',ui.pfilter)+chip('active','شغالين',ui.pfilter)+chip('near','قرب ينتهي',ui.pfilter)+
+    chip('exp','منتهي',ui.pfilter)+chip('exit','خارج',ui.pfilter)+
+  '</div>'+
+  '<div class="btns" style="margin-bottom:10px">'+
+    '<button class="btn teal sm" data-act="new">+ مريض جديد</button>'+
+    '<button class="btn ghost sm" data-act="go" data-r="search">بحث شامل</button>'+
+  '</div>'+
+  (rows || '<div class="empty">مفيش نتائج</div>')+
+  '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>';
+}
+function kpi(l, n, cls){ return '<div class="kpi '+cls+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>'; }
+function chip(id, label, cur){ return '<button class="btn '+(cur===id?'':'ghost')+' sm" data-act="pfilter" data-f="'+id+'">'+label+'</button>'; }
+
+function patientForm(id){
+  const p = id ? S.patients.find(x => x.id === id) : { id:null, nid:'', name:'', start:'', end:'', dec:'', user:'', pwd:'', mobile:'', exitDate:'', exitReason:'' };
+  if(!p) return;
+  openModal(
+    '<h3>'+(id?'تعديل بيانات':'مريض جديد')+'</h3>'+
+    '<div class="sub">الرقم القومي والاسم مطلوبين</div>'+
+    '<label>الاسم</label><input type="text" id="f_name" value="'+esc(p.name)+'">'+
+    '<label>الرقم القومي</label><input type="text" id="f_nid" inputmode="numeric" value="'+esc(p.nid)+'">'+
+    '<div class="grid2">'+
+      '<div><label>بداية القرار</label><input type="date" id="f_start" value="'+esc(p.start)+'"></div>'+
+      '<div><label>انتهاء القرار</label><input type="date" id="f_end" value="'+esc(p.end)+'"></div>'+
+    '</div>'+
+    '<label>رقم القرار</label><input type="text" id="f_dec" inputmode="numeric" value="'+esc(p.dec)+'">'+
+    '<div class="grid2">'+
+      '<div><label>يوزر</label><input type="text" id="f_user" value="'+esc(p.user)+'"></div>'+
+      '<div><label>باسورد</label><input type="text" id="f_pwd" value="'+esc(p.pwd)+'"></div>'+
+    '</div>'+
+    '<label>رقم موبايل اليوزر</label><input type="text" id="f_mobile" inputmode="tel" value="'+esc(p.mobile)+'">'+
+    '<div class="hr"></div>'+
+    '<div class="grid2">'+
+      '<div><label>تاريخ الخروج</label><input type="date" id="f_xdate" value="'+esc(p.exitDate||'')+'"></div>'+
+      '<div><label>سبب الخروج</label><select id="f_xreason"><option value="">— لا يوجد —</option>'+
+        EXIT_REASONS.map(r => '<option value="'+r+'"'+(p.exitReason===r?' selected':'')+'>'+r+'</option>').join('')+
+      '</select></div>'+
+    '</div>'+
+    '<div class="btns" style="margin-top:14px">'+
+      '<button class="btn wide" data-act="savePatient" data-id="'+(id||'')+'">حفظ</button>'+
+      (id?'<button class="btn ghost" data-act="delPatient" data-id="'+id+'">حذف</button>':'')+
+      '<button class="btn ghost" data-act="closeModal">إلغاء</button>'+
+    '</div>'
+  );
+}
+function savePatient(id){
+  const g = s => { const el = $('#'+s); return el ? el.value.trim() : ''; };
+  const name = g('f_name'), nid = code(g('f_nid'));
+  if(!name || !nid){ alert('الاسم والرقم القومي مطلوبين'); return; }
+  const obj = {
+    name, nid, start:g('f_start'), end:g('f_end'), dec:code(g('f_dec')),
+    user:g('f_user'), pwd:g('f_pwd'), mobile:g('f_mobile'),
+    exitDate:g('f_xdate'), exitReason:g('f_xreason')
+  };
+  if(obj.exitReason && !obj.exitDate) obj.exitDate = todayISO();
+  if(!obj.exitReason){ obj.exitDate = ''; }
+  if(id){
+    const p = S.patients.find(x => x.id === +id); Object.assign(p, obj);
+  } else {
+    obj.id = nextId(); S.patients.push(obj);
+  }
+  save(); closeModal(); render();
+}
+
+/* ---------- monthly ---------- */
+function viewMonthly(){
+  const y = ui.mY, m = ui.mM;
+  const list = activeInMonth(y, m);
+  const total = list.reduce((a,p) => a + sessionsOf(p.nid, y, m).length, 0);
+  const rows = list.map((p,i) => {
+    const days = sessionsOf(p.nid, y, m);
+    const slots = [];
+    for(let k=0;k<15;k++){
+      const d = days[k];
+      slots.push('<button class="slot '+(d?'on':'')+'" data-act="slot" data-nid="'+esc(p.nid)+'" data-i="'+k+'">'+(d?pad(d)+'/'+pad(m):'جلسة '+(k+1))+'</button>');
+    }
+    return '<div class="card" style="padding:10px">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'+
+        '<div style="min-width:0"><div class="nm" style="font-weight:700;font-size:14px">'+esc(p.name)+'</div>'+
+        '<div class="meta" style="font-size:11.5px;color:#5A6672">'+esc(p.nid)+'</div></div>'+
+        '<div style="font-size:13px;font-weight:800;color:#1F4E5F">'+days.length+' جلسة</div>'+
+      '</div>'+
+      '<div class="slots" style="margin-top:8px">'+slots.join('')+'</div>'+
+      (days.length?'<div style="font-size:11.5px;color:#5A6672;margin-top:6px">'+esc(statement(p.nid,y,m))+'</div>':'')+
+    '</div>';
+  }).join('');
+  const yOpts = [];
+  for(let k = y-2; k <= y+2; k++) yOpts.push('<option value="'+k+'"'+(k===y?' selected':'')+'>'+k+'</option>');
+  return ''+
+  '<h2>تقرير شهري — جلسات الغسيل</h2>'+
+  '<div class="card" style="padding:10px">'+
+    '<div class="grid2">'+
+      '<div><label>الشهر</label><select id="mMonth">'+MONTHS.map((mm,i)=>'<option value="'+(i+1)+'"'+(i+1===m?' selected':'')+'>'+mm+'</option>').join('')+'</select></div>'+
+      '<div><label>السنة</label><select id="mYear">'+yOpts.join('')+'</select></div>'+
+    '</div>'+
+    '<div style="display:flex;justify-content:space-between;margin-top:10px;font-size:12.5px;color:#5A6672">'+
+      '<span>عدد المرضى: <b>'+list.length+'</b></span><span>إجمالي الجلسات: <b>'+total+'</b></span>'+
+    '</div>'+
+    '<div class="btns" style="margin-top:10px">'+
+      '<button class="btn teal sm" data-act="printMonthly">طباعة / PDF A4 أفقي</button>'+
+      '<button class="btn ghost sm" data-act="exportExcel">تصدير إكسل</button>'+
+    '</div>'+
+  '</div>'+
+  (rows || '<div class="empty">مفيش مرضى في الشهر ده</div>');
+}
+function slotPick(nid, idx){
+  const y = ui.mY, m = ui.mM, days = sessionsOf(nid, y, m);
+  const p = S.patients.find(x => x.nid === nid) || {};
+  openModal(
+    '<h3>جلسة '+(idx+1)+'</h3><div class="sub">'+esc(p.name||'')+' — '+MONTHS[m-1]+' '+y+'</div>'+
+    '<label>تاريخ الجلسة</label><input type="date" id="s_date" min="'+isoOf(y,m,1)+'" max="'+isoOf(y,m,lastDay(y,m))+'">'+
+    '<div class="btns" style="margin-top:12px">'+
+      '<button class="btn" data-act="saveSlot" data-nid="'+esc(nid)+'" data-i="'+idx+'">حفظ</button>'+
+      '<button class="btn ghost" data-act="clearSlot" data-nid="'+esc(nid)+'" data-i="'+idx+'">مسح</button>'+
+      '<button class="btn ghost" data-act="closeModal">إلغاء</button>'+
+    '</div>'
+  );
+}
+function saveSlot(nid, idx){
+  const v = $('#s_date').value;
+  if(!v){ alert('اختار تاريخ'); return; }
+  const y = ui.mY, m = ui.mM;
+  const d = +v.slice(8,10);
+  const k = sessKey(nid, y, m);
+  const arr = (S.sessions[k] || []).slice();
+  arr[idx] = d;
+  S.sessions[k] = arr.filter(x => x).slice(0,15);
+  save(); closeModal(); render();
+}
+function clearSlot(nid, idx){
+  const y = ui.mY, m = ui.mM, k = sessKey(nid,y,m);
+  const arr = (S.sessions[k] || []).slice();
+  arr.splice(idx,1);
+  S.sessions[k] = arr;
+  save(); closeModal(); render();
+}
+
+/* ---------- decisions ---------- */
+function viewDecisions(){
+  const list = activePatients().filter(p => p.end).sort((a,b) => a.end < b.end ? -1 : 1);
+  const rows = list.map(p => {
+    const st = statusOf(p), dl = daysLeft(p);
+    return '<div class="rowline" data-act="edit" data-id="'+p.id+'">'+
+      '<div style="min-width:0"><div class="nm">'+esc(p.name)+'</div>'+
+      '<div class="meta">'+esc(p.nid)+' · ينتهي '+fmt(p.end)+'</div></div>'+
+      '<div class="side"><div style="font-weight:800;color:'+(dl<0?'#B00020':(dl<=30?'#B26B00':'#2E7D32'))+'">'+(dl<0?('متأخر '+Math.abs(dl)+' يوم'):(dl+' يوم'))+'</div>'+
+      '<span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
+  }).join('');
+  const noEnd = activePatients().filter(p => !p.end);
+  return '<h2>القرارات — الأقرب انتهاءً</h2>'+
+    '<div class="sub">'+list.length+' قرار · '+noEnd.length+' مريض بدون تاريخ قرار</div>'+
+    (rows || '<div class="empty">مفيش قرارات</div>');
+}
+
+/* ---------- more / gov / archive / renew / search / dash / settings ---------- */
+function viewMore(){
+  const items = [
+    ['gov','🏛️','كشف الجهات', S.gov.length+' حالة'],
+    ['renew','🔁','التجديد', S.renew.length+' حالة'],
+    ['archive','🗄️','الأرشيف', S.archive.length+' حالة'],
+    ['search','🔎','بحث شامل',''],
+    ['dash','📊','لوحة المتابعة',''],
+    ['settings','⚙️','إعدادات وتصدير','']
+  ];
+  return '<h2>المزيد</h2>' + items.map(i =>
+    '<div class="rowline" data-act="go" data-r="'+i[0]+'"><div><div class="nm">'+i[1]+' '+i[2]+'</div>'+
+    '<div class="meta">'+i[3]+'</div></div><div class="side">›</div></div>').join('');
+}
+function viewGov(){
+  const counts = {};
+  S.gov.forEach(g => { counts[g.g||'غير مسجل'] = (counts[g.g||'غير مسجل']||0)+1; });
+  const bars = Object.entries(counts).sort((a,b)=>b[1]-a[1]).map(([k,v]) => {
+    const pct = Math.round(v / S.gov.length * 100);
+    return '<div class="bar"><div class="bl">'+esc(k)+'</div><div class="b"><i style="width:'+pct+'%"></i></div><div class="bn">'+v+'</div></div>';
+  }).join('');
+  const rows = S.gov.map(g => '<div class="rowline"><div style="min-width:0"><div class="nm">'+esc(g.name)+'</div>'+
+    '<div class="meta">'+esc(g.nid)+'</div></div><div class="side">'+esc(g.g||'—')+'</div></div>').join('');
+  return '<h2>كشف الجهات</h2><div class="sub">'+S.gov.length+' حالة</div>'+
+    '<div class="card">'+bars+'</div>'+rows;
+}
+function viewArchive(){
+  const reasons = {};
+  S.archive.forEach(a => { const r = a.reason || 'غير محدد'; reasons[r] = (reasons[r]||0)+1; });
+  const chips = Object.entries(reasons).map(([r,n]) =>
+    '<button class="btn '+(ui.afilter===r?'':'ghost')+' sm" data-act="afilter" data-f="'+esc(r)+'">'+esc(r)+' '+n+'</button>').join('');
+  let list = S.archive;
+  if(ui.afilter!=='all') list = list.filter(a => (a.reason||'غير محدد') === ui.afilter);
+  const rows = list.map(a => '<div class="rowline"><div style="min-width:0"><div class="nm">'+esc(a.name)+'</div>'+
+    '<div class="meta">'+esc(a.nid)+(a.death?(' · '+fmt(a.death)):'')+(a.notes?(' · '+esc(a.notes)):'')+'</div></div>'+
+    '<div class="side"><span class="pill p-exit">'+esc(a.reason||'غير محدد')+'</span></div></div>').join('');
+  return '<h2>الأرشيف</h2><div class="sub">'+S.archive.length+' حالة خرجت من الملف الأصلي</div>'+
+    '<div class="btns" style="margin-bottom:10px">'+
+      '<button class="btn '+(ui.afilter==='all'?'':'ghost')+' sm" data-act="afilter" data-f="all">الكل</button>'+chips+
+    '</div>'+(rows || '<div class="empty">مفيش حالات</div>');
+}
+function viewRenew(){
+  const rows = S.renew.map(r => {
+    const p = S.patients.find(x => x.nid === r.nid);
+    const newDec = p ? p.dec : '';
+    const newEnd = p ? p.end : '';
+    return '<div class="rowline"><div style="min-width:0"><div class="nm">'+esc(r.name)+'</div>'+
+      '<div class="meta">'+esc(r.nid)+' · قرار '+esc(r.dec||'—')+' → '+(newDec?esc(newDec):'—')+' · '+(newEnd?fmt(newEnd):'—')+'</div></div>'+
+      '<div class="side"><span class="pill '+(newDec&&newDec!==r.dec?'p-saleem':'p-none')+'">'+(newDec&&newDec!==r.dec?'اتجدد ✓':'راجع الرقم')+'</span></div></div>';
+  }).join('');
+  return '<h2>التجديد</h2><div class="sub">'+S.renew.length+' حالة في ملف التجديد</div>'+(rows||'<div class="empty">مفيش حالات</div>');
+}
+function viewSearch(){
+  const q = ui.sq.trim();
+  let pres = [], ares = [];
+  if(q){
+    pres = S.patients.filter(p => (p.name||'').includes(q) || (p.nid||'').includes(q) || (p.user||'').includes(q) || (p.dec||'').includes(q));
+    ares = S.archive.filter(a => (a.name||'').includes(q) || (a.nid||'').includes(q));
+  }
+  const pr = pres.map(p => {
+    const st = statusOf(p);
+    return '<div class="rowline" data-act="edit" data-id="'+p.id+'"><div style="min-width:0"><div class="nm">'+esc(p.name)+'</div>'+
+      '<div class="meta">'+esc(p.nid)+' · '+esc(p.user||'')+' · '+(p.end?fmt(p.end):'—')+'</div></div>'+
+      '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
+  }).join('');
+  const ar = ares.map(a => '<div class="rowline"><div style="min-width:0"><div class="nm">'+esc(a.name)+'</div>'+
+    '<div class="meta">'+esc(a.nid)+' · أرشيف</div></div><div class="side"><span class="pill p-exit">'+esc(a.reason||'غير محدد')+'</span></div></div>').join('');
+  return '<h2>بحث شامل</h2>'+
+    '<div class="searchbar"><input type="text" id="sq" placeholder="اسم / رقم قومي / يوزر / رقم قرار" value="'+esc(ui.sq)+'"></div>'+
+    (q ? ('<div class="sub">'+(pres.length+ares.length)+' نتيجة</div>'+(pr+ar || '<div class="empty">مفيش نتائج</div>')) : '<div class="empty">اكتب حاجة فوق</div>');
+}
+function viewDash(){
+  const all = S.patients;
+  const c = k => all.filter(p => statusOf(p).k === k).length;
+  const gcount = {};
+  S.gov.forEach(g => { gcount[g.g||'غير مسجل'] = (gcount[g.g||'غير مسجل']||0)+1; });
+  const bars = Object.entries(gcount).sort((a,b)=>b[1]-a[1]).map(([k,v]) => {
+    const pct = Math.round(v / S.gov.length * 100);
+    return '<div class="bar"><div class="bl">'+esc(k)+'</div><div class="b"><i style="width:'+pct+'%"></i></div><div class="bn">'+v+'</div></div>';
+  }).join('');
+  const soon = activePatients().filter(p => p.end && daysLeft(p) >= 0 && daysLeft(p) <= 30)
+    .sort((a,b)=>a.end<b.end?-1:1).slice(0,8)
+    .map(p => '<div class="rowline" data-act="edit" data-id="'+p.id+'"><div style="min-width:0"><div class="nm">'+esc(p.name)+'</div>'+
+      '<div class="meta">ينتهي '+fmt(p.end)+'</div></div><div class="side"><b style="color:#B26B00">'+daysLeft(p)+' يوم</b></div></div>').join('');
+  return '<h2>لوحة المتابعة</h2>'+
+    '<div class="kpis">'+kpi('إجمالي',all.length,'blue')+kpi('شغالين',activePatients().length,'green')+kpi('سليم',c('ok'),'green')+
+      kpi('قرب ينتهي',c('near'),'amber')+kpi('منتهي',c('exp'),'red')+kpi('أرشيف',S.archive.length,'grey')+'</div>'+
+    '<div class="card"><h2 style="font-size:14px">حسب الجهة</h2>'+bars+'</div>'+
+    '<h2 style="font-size:14px">أقرب قرارات تنتهي</h2>'+(soon||'<div class="empty">مفيش</div>');
+}
+function viewSettings(){
+  const st = S.settings;
+  return '<h2>إعدادات وتصدير</h2>'+
+  '<div class="card">'+
+    '<label>سطر الهيدر الأول (الطباعة)</label><input type="text" id="set_h1" value="'+esc(st.header1)+'">'+
+    '<label>سطر الهيدر الثاني</label><input type="text" id="set_h2" value="'+esc(st.header2)+'">'+
+    '<button class="btn sm" style="margin-top:10px" data-act="saveSettings">حفظ الهيدر</button>'+
+  '</div>'+
+  '<div class="card"><h2 style="font-size:14px">النسخ والتصدير</h2>'+
+    '<div class="btns">'+
+      '<button class="btn wide" data-act="exportExcel">تصدير إكسل (شيتات + معادلات)</button>'+
+      '<button class="btn ghost wide" data-act="backup">نسخة احتياطية (ملف JSON)</button>'+
+      '<button class="btn ghost wide" data-act="restore">استرجاع نسخة احتياطية</button>'+
+      '<button class="btn ghost wide" data-act="importXlsx">استيراد ملف الإكسل الأصلي</button>'+
+      '<button class="btn red wide" data-act="wipe">مسح كل البيانات</button>'+
+    '</div>'+
+    '<input type="file" id="filePick" accept=".json,.xlsx,.xls" style="display:none">'+
+  '</div>'+
+  '<div class="card"><div class="sub" style="margin:0">البيانات كلها محفوظة على تليفونك بس. مفيش أي بيانات على السيرفر — الموقع فيه الكود فقط.</div></div>'+
+  '<div class="sub" style="text-align:center">'+versionLabel()+' · '+S.patients.length+' مريض · '+S.archive.length+' أرشيف</div>';
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if(!el) return;
+  const a = el.dataset.act;
+  if(a==='go'){ go(el.dataset.r); }
+  else if(a==='edit'){ patientForm(+el.dataset.id); }
+  else if(a==='new'){ patientForm(null); }
+  else if(a==='savePatient'){ savePatient(el.dataset.id); }
+  else if(a==='delPatient'){
+    if(confirm('تحذف المريض؟')){
+      S.patients = S.patients.filter(p => p.id !== +el.dataset.id);
+      save(); closeModal(); render();
+    }
+  }
+  else if(a==='closeModal'){ closeModal(); }
+  else if(a==='pfilter'){ ui.pfilter = el.dataset.f; render(); }
+  else if(a==='afilter'){ ui.afilter = el.dataset.f; render(); }
+  else if(a==='slot'){ slotPick(el.dataset.nid, +el.dataset.i); }
+  else if(a==='saveSlot'){ saveSlot(el.dataset.nid, +el.dataset.i); }
+  else if(a==='clearSlot'){ clearSlot(el.dataset.nid, +el.dataset.i); }
+  else if(a==='printMonthly'){ printMonthly(); }
+  else if(a==='exportExcel'){ exportExcel(); }
+  else if(a==='backup'){ backup(); }
+  else if(a==='restore'){ pickFile('restore'); }
+  else if(a==='importXlsx'){ pickFile('xlsx'); }
+  else if(a==='saveSettings'){
+    S.settings.header1 = $('#set_h1').value.trim() || DEFAULT_SETTINGS.header1;
+    S.settings.header2 = $('#set_h2').value.trim() || DEFAULT_SETTINGS.header2;
+    save(); render();
+  }
+  else if(a==='wipe'){
+    if(confirm('هيتشال كل حاجة من التليفون. متأكد؟') && confirm('آخر تأكيد — مسح كل البيانات؟')){
+      S = blankState(); save(); render();
+    }
+  }
+});
+document.addEventListener('input', e => {
+  if(e.target.id==='pq'){ ui.pq = e.target.value; const pos = e.target.selectionStart; render(); const el = $('#pq'); if(el){ el.focus(); el.setSelectionRange(pos,pos); } }
+  if(e.target.id==='sq'){ ui.sq = e.target.value; const pos = e.target.selectionStart; render(); const el = $('#sq'); if(el){ el.focus(); el.setSelectionRange(pos,pos); } }
+});
+document.addEventListener('change', e => {
+  if(e.target.id==='mMonth'){ ui.mM = +e.target.value; render(); }
+  if(e.target.id==='mYear'){ ui.mY = +e.target.value; render(); }
+  if(e.target.id==='filePick'){ handleFile(e.target.files[0]); }
+});
+
+/* ---------- print ---------- */
+function printMonthly(){
+  const y = ui.mY, m = ui.mM, list = activeInMonth(y, m);
+  const head = '<div class="phead"><div>'+esc(S.settings.header1)+'</div><div>'+esc(S.settings.header2)+'</div></div>'+
+    '<div class="ptitle">بيان عدد جلسات الغسيل الكلوي — شهر '+MONTHS[m-1]+' '+y+'</div>';
+  const th = '<tr><th>م</th><th>الرقم القومي</th><th>الاسم</th><th>الشهر</th><th>السنة</th>'+
+    Array.from({length:15},(_,i)=>'<th>جلسة '+(i+1)+'</th>').join('')+
+    '<th>الإجمالي</th><th>ملاحظات</th><th>البيان النهائي</th></tr>';
+  const body = list.map((p,i) => {
+    const days = sessionsOf(p.nid, y, m);
+    return '<tr><td>'+(i+1)+'</td><td>'+esc(p.nid)+'</td><td style="text-align:right">'+esc(p.name)+'</td>'+
+      '<td>'+MONTHS[m-1]+'</td><td>'+y+'</td>'+
+      Array.from({length:15},(_,k)=>'<td>'+(days[k]?pad(days[k])+'/'+pad(m):'')+'</td>').join('')+
+      '<td><b>'+days.length+'</b></td><td></td><td style="text-align:right;font-size:8px">'+esc(statement(p.nid,y,m))+'</td></tr>';
+  }).join('');
+  const total = list.reduce((a,p)=>a+sessionsOf(p.nid,y,m).length,0);
+  const foot = '<tr><td colspan="5"><b>الإجمالي</b></td>'+Array.from({length:15},()=>'<td></td>').join('')+
+    '<td><b>'+total+'</b></td><td colspan="2"></td></tr>';
+  $('#printArea').innerHTML = head+'<table class="tbl">'+th+body+foot+'</table>';
+  window.print();
+}
+
+/* ---------- excel export ---------- */
+function fcell(f){ return { t:'n', f:f }; }
+function scell(v){ return { t:'s', v: v==null ? '' : String(v) }; }
+function exportExcel(){
+  if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views:[{ RTL:true }], CalcPr:{ fullCalcOnLoad:true } };
+
+  const h1 = ['مسلسل','الرقم القومي','الاسم','نوع القرار','حالة القرار','بداية القرار','انتهاء القرار','يوزر','باسورد','رقم موبايل اليوزر','تاريخ الخروج','سبب الخروج','رقم القرار'];
+  const a1 = [h1.map(scell)];
+  S.patients.forEach((p,i) => {
+    const r = i + 2;
+    a1.push([
+      i+1, scell(p.nid), scell(p.name),
+      { t:'s', f:'IFERROR(VLOOKUP($B'+r+',\'كشف الجهات\'!$B:$C,2,FALSE),"غير مسجل")' },
+      { t:'s', f:'IF($K'+r+'<>"","خارج",IF($G'+r+'="","بدون قرار",IF($G'+r+'<TODAY(),"منتهي",IF($G'+r+'-TODAY()<=30,"قرب ينتهي","سليم"))))' },
+      p.start || '', p.end || '',
+      scell(p.user), scell(p.pwd), scell(p.mobile),
+      p.exitDate || '', scell(p.exitReason||''), scell(p.dec||'')
+    ]);
+  });
+  const ws1 = XLSX.utils.aoa_to_sheet(a1);
+  ws1['!cols'] = [6,17,30,14,13,12,12,16,16,14,12,11,13].map(w => ({wch:w}));
+  XLSX.utils.book_append_sheet(wb, ws1, 'المرضى الحاليين');
+
+  const y = ui.mY, m = ui.mM, list = activeInMonth(y, m);
+  const h2 = ['م','الرقم القومي','الاسم','الشهر','السنة'].concat(Array.from({length:15},(_,i)=>'جلسة '+(i+1))).concat(['الإجمالي','ملاحظات','البيان النهائي']);
+  const a2 = [h2.map(scell)];
+  list.forEach((p,i) => {
+    const r = i + 2, days = sessionsOf(p.nid, y, m);
+    const row = [i+1, scell(p.nid), scell(p.name), scell(MONTHS[m-1]), y];
+    for(let k=0;k<15;k++) row.push(days[k] ? pad(days[k])+'/'+pad(m) : '');
+    row.push(fcell('COUNTA(F'+r+':T'+r+')'));
+    row.push('');
+    row.push(scell(statement(p.nid,y,m)));
+    a2.push(row);
+  });
+  const ws2 = XLSX.utils.aoa_to_sheet(a2);
+  ws2['!cols'] = [5,17,28,10,7].concat(Array(15).fill(8)).concat([9,14,44]).map(w => ({wch:w}));
+  XLSX.utils.book_append_sheet(wb, ws2, 'تقرير شهري');
+
+  const dec = activePatients().filter(p => p.end).sort((a,b) => a.end < b.end ? -1 : 1);
+  const a3 = [['م','الاسم','الرقم القومي','نوع القرار','بداية القرار','انتهاء القرار','الأيام المتبقية','الحالة'].map(scell)];
+  dec.forEach((p,i) => {
+    const r = i + 2;
+    a3.push([i+1, scell(p.name), scell(p.nid), scell(govOf(p.nid)||'غير مسجل'), p.start||'', p.end||'',
+      fcell('IF($F'+r+'="","",$F'+r+'-TODAY())'),
+      { t:'s', f:'IF($F'+r+'="","بدون قرار",IF($F'+r+'<TODAY(),"منتهي",IF($F'+r+'-TODAY()<=30,"قرب ينتهي","سليم")))' }]);
+  });
+  const ws3 = XLSX.utils.aoa_to_sheet(a3);
+  ws3['!cols'] = [5,30,17,14,12,12,12,13].map(w => ({wch:w}));
+  XLSX.utils.book_append_sheet(wb, ws3, 'القرارات');
+
+  const a4 = [['م','الاسم','الرقم القومي','الحالة','بداية القرار','انتهاء القرار','رقم القرار القديم','رقم القرار الجديد','انتهاء القرار الجديد'].map(scell)];
+  S.renew.forEach((r0,i) => {
+    const p = S.patients.find(x => x.nid === r0.nid);
+    a4.push([i+1, scell(r0.name), scell(r0.nid), scell(r0.st||''), r0.start||'', r0.end||'',
+      scell(r0.dec||''), scell(p?p.dec:''), p && p.end ? p.end : '']);
+  });
+  const ws4 = XLSX.utils.aoa_to_sheet(a4);
+  ws4['!cols'] = [5,30,17,12,12,12,15,15,15].map(w => ({wch:w}));
+  XLSX.utils.book_append_sheet(wb, ws4, 'التجديد');
+
+  const a5 = [['م','الاسم','الرقم القومي','الجهة'].map(scell)];
+  S.gov.forEach((g,i) => a5.push([i+1, scell(g.name), scell(g.nid), scell(g.g||'')]));
+  const ws5 = XLSX.utils.aoa_to_sheet(a5);
+  ws5['!cols'] = [5,30,17,16].map(w => ({wch:w}));
+  XLSX.utils.book_append_sheet(wb, ws5, 'كشف الجهات');
+
+  const a6 = [['م','الاسم','الرقم القومي','الحالة','بداية','انتهاء','رقم القرار','التاريخ','السبب','ملاحظات'].map(scell)];
+  S.archive.forEach((a,i) => a6.push([i+1, scell(a.name), scell(a.nid), scell(a.st||''), a.start||'', a.end||'',
+    scell(a.dec||''), a.death||'', scell(a.reason||'غير محدد'), scell(a.notes||'')]));
+  const ws6 = XLSX.utils.aoa_to_sheet(a6);
+  ws6['!cols'] = [5,28,17,12,12,12,14,12,11,30].map(w => ({wch:w}));
+  XLSX.utils.book_append_sheet(wb, ws6, 'أرشيف المحوّلين');
+
+  XLSX.writeFile(wb, 'نظام الغسيل الكلوي.xlsx');
+}
+
+/* ---------- backup / restore / import ---------- */
+function backup(){
+  const data = JSON.stringify(S, null, 1);
+  const blob = new Blob([data], { type:'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'الغسيل الكلوي - نسخة احتياطية.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function pickFile(mode){ const el = $('#filePick'); el.dataset.mode = mode; el.value = ''; el.click(); }
+function handleFile(file){
+  if(!file) return;
+  const rd = new FileReader();
+  if(file.name.toLowerCase().endsWith('.json')){
+    rd.onload = () => {
+      try{
+        const obj = JSON.parse(rd.result);
+        if(!obj || !Array.isArray(obj.patients)) throw new Error('ملف غير صالح');
+        if(!confirm('هيتم استبدال البيانات الحالية بـ '+obj.patients.length+' مريض. تكمل؟')) return;
+        S = Object.assign(blankState(), obj);
+        S.settings = Object.assign({}, DEFAULT_SETTINGS, obj.settings || {});
+        if(!S.sessions) S.sessions = {};
+        save(); render(); alert('تم استرجاع النسخة');
+      }catch(err){ alert('الملف مش مقروء: '+err.message); }
+    };
+    rd.readAsText(file);
+  } else {
+    rd.onload = () => {
+      try{ importWorkbook(new Uint8Array(rd.result)); }
+      catch(err){ alert('الملف مش مقروء: '+err.message); }
+    };
+    rd.readAsArrayBuffer(file);
+  }
+}
+function sheetRows(ws){ return XLSX.utils.sheet_to_json(ws, { header:1, raw:true, defval:null }); }
+function importWorkbook(buf){
+  const wb = XLSX.read(buf, { type:'array', cellDates:true });
+  const names = wb.SheetNames.map(n => n.replace(/\s+/g,''));
+  const pick = key => wb.Sheets[wb.SheetNames[names.indexOf(key)]];
+  const has = key => names.indexOf(key) >= 0;
+
+  let patients = [], archive = [], renew = [], gov = [];
+
+  if(has('المرضىالحاليين')){
+    const rows = sheetRows(pick('المرضىالحاليين'));
+    for(let i=4;i<rows.length;i++){
+      const r = rows[i] || [];
+      if(!txt(r[2]) && !code(r[1])) continue;
+      patients.push({ nid:code(r[1]), name:txt(r[2]), start:parseAnyDate(r[5]), end:parseAnyDate(r[6]),
+        user:txt(r[7]), pwd:txt(r[8]), mobile:phone(r[9]),
+        exitDate:parseAnyDate(r[10]), exitReason:txt(r[11]), dec:code(r[12]) });
+    }
+  } else if(has('اساسي')){
+    const rows = sheetRows(pick('اساسي'));
+    for(let i=5;i<Math.min(rows.length, 400);i++){
+      const r = rows[i] || [];
+      if(!txt(r[2]) && !code(r[1])) continue;
+      patients.push({ nid:code(r[1]), name:txt(r[2]), st:txt(r[3]), start:parseAnyDate(r[4]), end:parseAnyDate(r[5]),
+        dec:code(r[6]), prevEnd:parseAnyDate(r[11]), prevDec:code(r[12]), sysCode:code(r[13]),
+        user:txt(r[14]), pwd:txt(r[15]), mobile:phone(r[16]), mPer:phone(r[17]), exitDate:'', exitReason:'' });
+    }
+    const REASONS = ['وفاه','وفاة','انقطاع','منقطع','زرع','حولت نفقه دوله'];
+    if(has('وفياتالكلي')){
+      const ar = sheetRows(pick('وفياتالكلي'));
+      for(let i=3;i<ar.length;i++){
+        const r = ar[i] || [];
+        if(!txt(r[2]) && !code(r[1])) continue;
+        let reason = '';
+        [12,7,8,9,10,11].forEach(j => { const v = r[j]; if(!reason && typeof v==='string' && REASONS.indexOf(v.trim())>=0) reason = v.trim(); });
+        reason = ({'منقطع':'انقطاع','وفاة':'وفاه','حولت نفقه دوله':'نقل'})[reason] || reason;
+        const notes = [];
+        for(let j=7;j<27;j++){ const v = r[j]; if(typeof v==='string'){ const s2 = v.trim(); if(s2 && REASONS.indexOf(s2)<0 && /[\u0600-\u06FF]/.test(s2)) notes.push(s2); } }
+        archive.push({ nid:code(r[1]), name:txt(r[2]), st:txt(r[3]), start:parseAnyDate(r[4]), end:parseAnyDate(r[5]),
+          dec:code(r[6]), death:parseAnyDate(r[7]) || parseAnyDate(r[8]), reason:reason, notes:notes.join(' · ') });
+      }
+    }
+    if(has('تجديد')){
+      const rn = sheetRows(pick('تجديد'));
+      for(let i=3;i<rn.length;i++){
+        const r = rn[i] || [];
+        if(!txt(r[2])) continue;
+        renew.push({ nid:code(r[1]), name:txt(r[2]), st:txt(r[3]), start:parseAnyDate(r[4]), end:parseAnyDate(r[5]), dec:code(r[6]) });
+      }
+    }
+    if(has('كشف')){
+      const kv = sheetRows(pick('كشف'));
+      for(let i=4;i<kv.length;i++){
+        const r = kv[i] || [];
+        if(!txt(r[2])) continue;
+        gov.push({ nid:code(r[1]), name:txt(r[2]), g:txt(r[3]) });
+      }
+    }
+  } else {
+    throw new Error('مفيش شيتات معروفة في الملف');
+  }
+
+  if(!patients.length) throw new Error('مفيش مرضى في الملف');
+  if(!confirm('هيتم استبدال البيانات الحالية بـ '+patients.length+' مريض + '+archive.length+' أرشيف. تكمل؟')) return;
+  S = blankState();
+  patients.forEach((p,i) => { p.id = i+1; });
+  S.patients = patients; S.archive = archive; S.renew = renew; S.gov = gov;
+  save(); go('patients');
+  alert('تم الاستيراد: '+patients.length+' مريض · '+archive.length+' أرشيف · '+renew.length+' تجديد · '+gov.length+' جهة');
+}
+
+/* ---------- welcome ---------- */
+function viewWelcome(){
+  return '<h2>أهلاً بيك</h2>'+
+  '<div class="card"><div style="font-size:13.5px;line-height:1.7">التطبيق بيشتغل أوفلاين، وكل البيانات بتتحفظ على تليفونك بس — مفيش أي حاجة على النت.</div></div>'+
+  '<div class="card"><h2 style="font-size:14px">ابدأ بالبيانات</h2>'+
+    '<div class="btns">'+
+      '<button class="btn wide" data-act="importXlsx">استيراد ملف الإكسل</button>'+
+      '<button class="btn ghost wide" data-act="restore">استرجاع نسخة احتياطية</button>'+
+      '<button class="btn ghost wide" data-act="new">ابدأ فاضي وأضف مريض</button>'+
+    '</div>'+
+    '<input type="file" id="filePick" accept=".json,.xlsx,.xls" style="display:none">'+
+  '</div>';
+}
+
+/* ---------- boot ---------- */
+(function boot(){
+  load();
+  const h = (location.hash||'').replace('#','');
+  if(h && (['patients','monthly','decisions','more','gov','archive','renew','search','dash','settings'].indexOf(h)>=0)) route = h;
+  if(!S.patients.length){
+    renderTabs();
+    $('#ver').textContent = versionLabel();
+    $('#view').innerHTML = viewWelcome();
+  } else {
+    render();
+  }
+  if('serviceWorker' in navigator){
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
+  }
+})();
