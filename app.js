@@ -1,12 +1,12 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
   header1: 'محاسب محمد سيد عبدالسلام 01111408856',
-  header2: 'إدارة الحاج عيد ابو جبل',
+  header2: 'مستشفى النوبارية المركزي',
   version: 1
 };
 let S = null;
@@ -47,6 +47,7 @@ function load(){
   }
   if(!S.patients) S = blankState();
   S.settings = Object.assign({}, DEFAULT_SETTINGS, S.settings || {});
+  if(S.settings.header2 === 'إدارة الحاج عيد ابو جبل') S.settings.header2 = DEFAULT_SETTINGS.header2;
   if(!S.sessions) S.sessions = {};
   return S;
 }
