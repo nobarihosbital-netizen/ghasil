@@ -744,7 +744,13 @@ async function extractPdfText(file){
   if(typeof pdfjsLib === 'undefined') throw new Error('مكتبة قراءة الـPDF مش محمّلة');
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
   const buf = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+  let pdf;
+  try{
+    pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+  }catch(e1){
+    try{ pdfjsLib.GlobalWorkerOptions.workerSrc = ''; }catch(e2){}
+    pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+  }
   const out = [];
   for(let i=1; i<=Math.min(pdf.numPages, 5); i++){
     const page = await pdf.getPage(i);
