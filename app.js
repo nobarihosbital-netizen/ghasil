@@ -1,6 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
+const APP_VERSION = 2;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -40,13 +41,22 @@ function blankState(){
 }
 function load(){
   try{ const raw = localStorage.getItem(KEY); S = raw ? JSON.parse(raw) : blankState(); }
-  catch(e){ S = blankState(); }
+  catch(e){
+    try{ const bak = localStorage.getItem(KEY + '_bak'); S = bak ? JSON.parse(bak) : blankState(); }
+    catch(e2){ S = blankState(); }
+  }
   if(!S.patients) S = blankState();
   S.settings = Object.assign({}, DEFAULT_SETTINGS, S.settings || {});
   if(!S.sessions) S.sessions = {};
   return S;
 }
-function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ alert('مساحة التخزين على التليفون مليانة — نزّل نسخة احتياطية'); } }
+function save(){
+  try{
+    const raw = JSON.stringify(S);
+    localStorage.setItem(KEY + '_bak', raw);
+    localStorage.setItem(KEY, raw);
+  }catch(e){ alert('مساحة التخزين على التليفون مليانة — نزّل نسخة احتياطية'); }
+}
 
 function nextId(){ return S.patients.reduce((a,p)=>Math.max(a, p.id||0), 0) + 1; }
 
@@ -79,7 +89,7 @@ function statement(nid, y, m){
   if(!days.length) return '';
   return 'تم عمل ' + days.length + ' جلسة — شهر ' + MONTHS[m-1] + ' ' + y + ' — أيام (' + days.join('، ') + ')';
 }
-function versionLabel(){ const n = S.settings.version || 1; return 'الإصدار ' + String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]); }
+function versionLabel(){ return 'الإصدار ' + String(APP_VERSION).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]); }
 
 /* ---------- modal ---------- */
 function openModal(html){ $('#modalBody').innerHTML = html; $('#modal').classList.remove('hidden'); }
@@ -714,10 +724,39 @@ function viewWelcome(){
   } else {
     render();
   }
-  if('serviceWorker' in navigator){
-    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
-  }
+  setupUpdates();
 })();
+
+function showUpdateBar(){
+  if(document.getElementById('updbar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'updbar';
+  bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#2E9E8F;color:#fff;' +
+    'font:600 13px -apple-system,sans-serif;text-align:center;padding:8px 10px;direction:rtl';
+  bar.textContent = 'فيه تحديث جديد — بحدّث التطبيق…';
+  document.body.appendChild(bar);
+}
+function setupUpdates(){
+  if(!('serviceWorker' in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if(!hadController || reloaded) return;
+    if(sessionStorage.getItem('ghasil_reloaded') === String(APP_VERSION)) return;
+    reloaded = true;
+    sessionStorage.setItem('ghasil_reloaded', String(APP_VERSION));
+    showUpdateBar();
+    setTimeout(() => location.reload(), 1200);
+  });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const check = () => { try{ reg.update(); }catch(e){} };
+    check();
+    setTimeout(check, 4000);
+    setInterval(check, 60000);
+    document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') check(); });
+    if(reg.waiting) showUpdateBar();
+  }).catch(() => {});
+}
 
 /* ================= رفع قرار PDF واستخراج البيانات ================= */
 const AR_DIGITS = {'٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9'};
