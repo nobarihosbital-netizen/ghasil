@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -88,7 +88,7 @@ function sessionsOf(nid, y, m){ return S.sessions[sessKey(nid,y,m)] || []; }
 function statement(nid, y, m){
   const days = sessionsOf(nid, y, m).slice().sort((a,b)=>a-b);
   if(!days.length) return '';
-  return 'تم عمل ' + days.length + ' جلسة — شهر ' + MONTHS[m-1] + ' ' + y + ' — أيام (' + days.join('، ') + ')';
+  return 'تم عمل ' + days.length + ' جلسة غسيل كلوي شهر ' + MONTHS[m-1] + ' ' + y + ' يوم (' + days.join('، ') + ')';
 }
 function versionLabel(){ return 'الإصدار ' + String(APP_VERSION).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]); }
 
