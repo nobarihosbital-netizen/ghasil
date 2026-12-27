@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 2;
+const APP_VERSION = 3;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -328,7 +328,15 @@ function viewMore(){
     ['dash','📊','لوحة المتابعة',''],
     ['settings','⚙️','إعدادات وتصدير','']
   ];
-  return '<h2>المزيد</h2>' + items.map(i =>
+  return '<h2>المزيد</h2>' +
+    '<div class="card" style="padding:10px">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'+
+        '<div><div style="font-weight:700;font-size:13.5px">تحديث التطبيق</div>'+
+        '<div style="font-size:11.5px;color:#5A6672">'+versionLabel()+' — لو حاسس إن فيه نسخة أحدث</div></div>'+
+        '<button class="btn teal sm" data-act="forceUpdate">تحديث</button>'+
+      '</div>'+
+    '</div>' +
+    items.map(i =>
     '<div class="rowline" data-act="go" data-r="'+i[0]+'"><div><div class="nm">'+i[1]+' '+i[2]+'</div>'+
     '<div class="meta">'+i[3]+'</div></div><div class="side">›</div></div>').join('');
 }
@@ -418,6 +426,7 @@ function viewSettings(){
   '</div>'+
   '<div class="card"><h2 style="font-size:14px">النسخ والتصدير</h2>'+
     '<div class="btns">'+
+      '<button class="btn teal wide" data-act="forceUpdate">تحديث التطبيق (جيب آخر نسخة)</button>'+
       '<button class="btn wide" data-act="exportExcel">تصدير إكسل (شيتات + معادلات)</button>'+
       '<button class="btn ghost wide" data-act="backup">نسخة احتياطية (ملف JSON)</button>'+
       '<button class="btn ghost wide" data-act="restore">استرجاع نسخة احتياطية</button>'+
@@ -448,6 +457,7 @@ document.addEventListener('click', e => {
   else if(a==='closeModal'){ closeModal(); }
   else if(a==='pfilter'){ ui.pfilter = el.dataset.f; render(); }
   else if(a==='afilter'){ ui.afilter = el.dataset.f; render(); }
+  else if(a==='forceUpdate'){ forceUpdate(); }
   else if(a==='pickPdf'){ pickDecisionPdf(); }
   else if(a==='saveDecision'){ saveDecisionPatient(); }
   else if(a==='openPdf'){ openPatientPdf(+el.dataset.id); }
@@ -727,6 +737,18 @@ function viewWelcome(){
   setupUpdates();
 })();
 
+async function forceUpdate(){
+  try{
+    if('caches' in window){ const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); }
+    if('serviceWorker' in navigator){
+      const rs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(rs.map(r => r.unregister()));
+    }
+    await fetch('index.html?nocache=' + Date.now(), { cache:'no-store' });
+    sessionStorage.removeItem('ghasil_reloaded');
+  }catch(e){}
+  location.replace('./?u=' + Date.now());
+}
 function showUpdateBar(){
   if(document.getElementById('updbar')) return;
   const bar = document.createElement('div');
@@ -781,7 +803,7 @@ async function pdfGet(key){ const db = await pdfDb(); return new Promise((res, r
 
 async function extractPdfText(file){
   if(typeof pdfjsLib === 'undefined') throw new Error('مكتبة قراءة الـPDF مش محمّلة');
-  pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js?v=' + APP_VERSION;
   const buf = await file.arrayBuffer();
   let pdf;
   try{
