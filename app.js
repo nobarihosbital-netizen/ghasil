@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 3;
+const APP_VERSION = 4;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -106,7 +106,17 @@ const TABS = [
 let route = 'patients';
 let ui = { pq:'', pfilter:'all', mY:new Date().getFullYear(), mM:new Date().getMonth()+1, sq:'', afilter:'all' };
 
-function go(r){ route = r; window.scrollTo(0,0); render(); }
+function saveNav(){
+  try{ sessionStorage.setItem('ghasil_nav', JSON.stringify({ route: route, ui: ui, y: (window.scrollY||0) })); }catch(e){}
+  try{
+    if(history.replaceState && location.hash !== '#' + route) history.replaceState(null, '', '#' + route);
+  }catch(e){}
+}
+function go(r){
+  route = r;
+  try{ if(history.replaceState) history.replaceState(null, '', '#' + r); }catch(e){ location.hash = r; }
+  window.scrollTo(0,0); render();
+}
 function renderTabs(){
   $('#tabs').innerHTML = TABS.map(t =>
     '<button data-act="go" data-r="'+t.id+'" class="'+(route===t.id?'on':'')+'"><span class="ic">'+t.ic+'</span>'+t.l+'</button>'
@@ -127,6 +137,7 @@ function render(){
   else if(route==='dash') v.innerHTML = viewDash();
   else if(route==='settings') v.innerHTML = viewSettings();
   else v.innerHTML = viewPatients();
+  saveNav();
 }
 
 /* ---------- patients ---------- */
@@ -718,7 +729,10 @@ function viewWelcome(){
 /* ---------- boot ---------- */
 (function boot(){
   load();
-  const h = (location.hash||'').replace('#','');
+  let savedNav = null;
+  try{ savedNav = JSON.parse(sessionStorage.getItem('ghasil_nav') || 'null'); }catch(e){}
+  if(savedNav && savedNav.ui) ui = Object.assign(ui, savedNav.ui);
+  const h = (location.hash||'').replace('#','') || (savedNav ? savedNav.route : '');
   if(h && (['patients','monthly','decisions','more','gov','archive','renew','search','dash','settings'].indexOf(h)>=0)) route = h;
   if((location.search||'').indexOf('print=1') >= 0){
     const q = new URLSearchParams(location.search);
@@ -733,6 +747,7 @@ function viewWelcome(){
     $('#view').innerHTML = viewWelcome();
   } else {
     render();
+    if(savedNav && savedNav.y) setTimeout(() => window.scrollTo(0, savedNav.y), 60);
   }
   setupUpdates();
 })();
