@@ -602,7 +602,7 @@ function handleFile(file){
     rd.readAsArrayBuffer(file);
   }
 }
-function sheetRows(ws){ return XLSX.utils.sheet_to_json(ws, { header:1, raw:true, defval:null }); }
+function sheetRows(ws){ return XLSX.utils.sheet_to_json(ws, { header:1, raw:true, defval:null, blankrows:true, range:0 }); }
 function importWorkbook(buf){
   const wb = XLSX.read(buf, { type:'array', cellDates:true });
   const names = wb.SheetNames.map(n => n.replace(/\s+/g,''));
