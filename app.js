@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 7;
+const APP_VERSION = 8;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -275,7 +275,8 @@ function viewMonthly(){
       '<span>عدد المرضى: <b>'+list.length+'</b></span><span>إجمالي الجلسات: <b>'+total+'</b></span>'+
     '</div>'+
     '<div class="btns" style="margin-top:10px">'+
-      '<button class="btn teal sm" data-act="printMonthly">طباعة / PDF A4 أفقي</button>'+
+      '<button class="btn teal sm" data-act="exportPdf">حفظ PDF (A4 أفقي)</button>'+
+      '<button class="btn ghost sm" data-act="printMonthly">طباعة</button>'+
       '<button class="btn ghost sm" data-act="exportExcel">تصدير إكسل</button>'+
     '</div>'+
   '</div>'+
@@ -477,6 +478,7 @@ document.addEventListener('click', e => {
   else if(a==='saveSlot'){ saveSlot(el.dataset.nid, +el.dataset.i); }
   else if(a==='clearSlot'){ clearSlot(el.dataset.nid, +el.dataset.i); }
   else if(a==='printMonthly'){ printMonthly(); }
+  else if(a==='exportPdf'){ exportMonthlyPdf(); }
   else if(a==='exportExcel'){ exportExcel(); }
   else if(a==='backup'){ backup(); }
   else if(a==='restore'){ pickFile('restore'); }
@@ -523,6 +525,72 @@ function buildPrint(){
   $('#printArea').innerHTML = head+'<table class="tbl">'+th+body+foot+'</table>';
 }
 function printMonthly(){ buildPrint(); window.print(); }
+
+async function exportMonthlyPdf(){
+  if(typeof html2canvas === 'undefined' || !window.jspdf){ printMonthly(); return; }
+  showToast('بجهّز الـPDF…');
+  buildPrint();
+  const el = document.getElementById('printArea');
+  const prev = el.getAttribute('style') || '';
+  document.body.classList.add('preview-print');
+  el.setAttribute('style', prev + ';position:fixed;left:-10000px;top:0;display:block;width:1400px;background:#fff;padding:10px');
+  await new Promise(r => setTimeout(r, 120));
+  let canvas;
+  try{
+    canvas = await html2canvas(el, { scale:1.8, backgroundColor:'#ffffff', logging:false, windowWidth:1400 });
+  }catch(e){
+    el.setAttribute('style', prev);
+    document.body.classList.remove('preview-print');
+    printMonthly();
+    return;
+  }
+  const elH = el.offsetHeight || 1;
+  const ratio = canvas.height / elH;
+  const rowBounds = Array.from(el.querySelectorAll('tr')).map(r => Math.round((r.offsetTop + r.offsetHeight) * ratio));
+  el.setAttribute('style', prev);
+  document.body.classList.remove('preview-print');
+
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
+  const pw = 297, ph = 210, m = 6;
+  const imgW = pw - m*2;
+  const usableH = ph - m*2;
+  const pxPerPage = Math.floor(canvas.height * (usableH / (canvas.height * imgW / canvas.width)));
+  let y = 0, first = true;
+  while(y < canvas.height){
+    let end = Math.min(y + pxPerPage, canvas.height);
+    if(end < canvas.height){
+      const cand = rowBounds.filter(b => b > y + 40 && b <= end);
+      if(cand.length) end = cand[cand.length - 1];
+    }
+    const h = end - y;
+    const tmp = document.createElement('canvas');
+    tmp.width = canvas.width; tmp.height = h;
+    tmp.getContext('2d').drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
+    if(!first) pdf.addPage();
+    pdf.addImage(tmp.toDataURL('image/jpeg', 0.92), 'JPEG', m, m, imgW, h * imgW / canvas.width);
+    first = false;
+    y = end;
+  }
+  const fname = 'بيان جلسات الغسيل - ' + MONTHS[ui.mM-1] + ' ' + ui.mY + '.pdf';
+  const blob = pdf.output('blob');
+  try{
+    const file = new File([blob], fname, { type:'application/pdf' });
+    if(navigator.canShare && navigator.canShare({ files:[file] })){
+      await navigator.share({ files:[file], title: fname });
+      showToast('الـPDF جاهز — اختار «حفظ في الملفات»');
+      return;
+    }
+  }catch(e){
+    if(e && e.name === 'AbortError') return;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = fname;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  showToast('الـPDF نزل على الجهاز');
+}
 
 /* ---------- excel export ---------- */
 function fcell(f){ return { t:'n', f:f }; }
