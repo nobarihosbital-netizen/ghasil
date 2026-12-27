@@ -77,7 +77,7 @@ function sessionsOf(nid, y, m){ return S.sessions[sessKey(nid,y,m)] || []; }
 function statement(nid, y, m){
   const days = sessionsOf(nid, y, m).slice().sort((a,b)=>a-b);
   if(!days.length) return '';
-  return 'تم عمل ' + days.length + ' جلسة شهر ' + MONTHS[m-1] + ' ' + y + ' ويوم (' + days.join('، ') + ')';
+  return 'تم عمل ' + days.length + ' جلسة — شهر ' + MONTHS[m-1] + ' ' + y + ' — أيام (' + days.join('، ') + ')';
 }
 function versionLabel(){ const n = S.settings.version || 1; return 'الإصدار ' + String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]); }
 
@@ -218,27 +218,27 @@ function viewMonthly(){
   const y = ui.mY, m = ui.mM;
   const list = activeInMonth(y, m);
   const total = list.reduce((a,p) => a + sessionsOf(p.nid, y, m).length, 0);
-  const rows = list.map((p,i) => {
+  const rows = list.map(p => {
     const days = sessionsOf(p.nid, y, m);
-    const slots = [];
+    const cells = [];
     for(let k=0;k<15;k++){
       const d = days[k];
-      slots.push('<button class="slot '+(d?'on':'')+'" data-act="slot" data-nid="'+esc(p.nid)+'" data-i="'+k+'">'+(d?pad(d)+'/'+pad(m):'جلسة '+(k+1))+'</button>');
+      cells.push('<button class="slot '+(d?'on':'')+'" data-act="slot" data-nid="'+esc(p.nid)+'" data-i="'+k+'"><small>'+(k+1)+'</small>'+(d?d:'·')+'</button>');
     }
-    return '<div class="card" style="padding:10px">'+
+    return '<div class="card" style="padding:9px">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'+
-        '<div style="min-width:0"><div class="nm" style="font-weight:700;font-size:14px">'+esc(p.name)+'</div>'+
-        '<div class="meta" style="font-size:11.5px;color:#5A6672">'+esc(p.nid)+'</div></div>'+
-        '<div style="font-size:13px;font-weight:800;color:#1F4E5F">'+days.length+' جلسة</div>'+
+        '<div style="min-width:0"><div style="font-weight:700;font-size:13.5px">'+esc(p.name)+'</div>'+
+        '<div style="font-size:11px;color:#5A6672">'+esc(p.nid)+'</div></div>'+
+        '<div style="font-size:13px;font-weight:800;color:#1F4E5F;white-space:nowrap">'+days.length+' جلسة</div>'+
       '</div>'+
-      '<div class="slots" style="margin-top:8px">'+slots.join('')+'</div>'+
-      (days.length?'<div style="font-size:11.5px;color:#5A6672;margin-top:6px">'+esc(statement(p.nid,y,m))+'</div>':'')+
+      '<div class="slots" style="margin-top:7px">'+cells.join('')+'</div>'+
+      (days.length?'<div style="font-size:11px;color:#375623;background:#F1F8EF;border-radius:8px;padding:5px 7px;margin-top:6px">'+esc(statement(p.nid,y,m))+'</div>':'')+
     '</div>';
   }).join('');
   const yOpts = [];
   for(let k = y-2; k <= y+2; k++) yOpts.push('<option value="'+k+'"'+(k===y?' selected':'')+'>'+k+'</option>');
   return ''+
-  '<h2>تقرير شهري — جلسات الغسيل</h2>'+
+  '<h2>بيان عدد جلسات الغسيل الكلوي — شهري</h2>'+
   '<div class="card" style="padding:10px">'+
     '<div class="grid2">'+
       '<div><label>الشهر</label><select id="mMonth">'+MONTHS.map((mm,i)=>'<option value="'+(i+1)+'"'+(i+1===m?' selected':'')+'>'+mm+'</option>').join('')+'</select></div>'+
@@ -258,8 +258,9 @@ function slotPick(nid, idx){
   const y = ui.mY, m = ui.mM, days = sessionsOf(nid, y, m);
   const p = S.patients.find(x => x.nid === nid) || {};
   openModal(
-    '<h3>جلسة '+(idx+1)+'</h3><div class="sub">'+esc(p.name||'')+' — '+MONTHS[m-1]+' '+y+'</div>'+
-    '<label>تاريخ الجلسة</label><input type="date" id="s_date" min="'+isoOf(y,m,1)+'" max="'+isoOf(y,m,lastDay(y,m))+'">'+
+    '<h3>جلسة رقم '+(idx+1)+'</h3><div class="sub">'+esc(p.name||'')+' — '+MONTHS[m-1]+' '+y+'</div>'+
+    '<label>يوم الشهر (1 – '+lastDay(y,m)+')</label>'+
+    '<input type="number" id="s_day" min="1" max="'+lastDay(y,m)+'" value="'+(days[idx]||'')+'" inputmode="numeric">'+
     '<div class="btns" style="margin-top:12px">'+
       '<button class="btn" data-act="saveSlot" data-nid="'+esc(nid)+'" data-i="'+idx+'">حفظ</button>'+
       '<button class="btn ghost" data-act="clearSlot" data-nid="'+esc(nid)+'" data-i="'+idx+'">مسح</button>'+
@@ -268,13 +269,12 @@ function slotPick(nid, idx){
   );
 }
 function saveSlot(nid, idx){
-  const v = $('#s_date').value;
-  if(!v){ alert('اختار تاريخ'); return; }
-  const y = ui.mY, m = ui.mM;
-  const d = +v.slice(8,10);
+  const v = parseInt(($('#s_day')||{}).value, 10);
+  const y = ui.mY, m = ui.mM, maxd = lastDay(y,m);
+  if(!v || v < 1 || v > maxd){ alert('اكتب يوم صحيح من 1 إلى '+maxd); return; }
   const k = sessKey(nid, y, m);
   const arr = (S.sessions[k] || []).slice();
-  arr[idx] = d;
+  arr[idx] = v;
   S.sessions[k] = arr.filter(x => x).slice(0,15);
   save(); closeModal(); render();
 }
@@ -463,26 +463,26 @@ document.addEventListener('change', e => {
 });
 
 /* ---------- print ---------- */
-function printMonthly(){
+function buildPrint(){
   const y = ui.mY, m = ui.mM, list = activeInMonth(y, m);
   const head = '<div class="phead"><div>'+esc(S.settings.header1)+'</div><div>'+esc(S.settings.header2)+'</div></div>'+
-    '<div class="ptitle">بيان عدد جلسات الغسيل الكلوي — شهر '+MONTHS[m-1]+' '+y+'</div>';
+    '<div class="ptitle">بيان عدد جلسات الغسيل الكلوي — شهري</div>';
   const th = '<tr><th>م</th><th>الرقم القومي</th><th>الاسم</th><th>الشهر</th><th>السنة</th>'+
-    Array.from({length:15},(_,i)=>'<th>جلسة '+(i+1)+'</th>').join('')+
-    '<th>الإجمالي</th><th>ملاحظات</th><th>البيان النهائي</th></tr>';
+    Array.from({length:15},(_,i)=>'<th>'+(i+1)+'</th>').join('')+
+    '<th>الإجمالي</th><th>ملاحظات</th><th>البيان التلقائي</th></tr>';
   const body = list.map((p,i) => {
     const days = sessionsOf(p.nid, y, m);
     return '<tr><td>'+(i+1)+'</td><td>'+esc(p.nid)+'</td><td style="text-align:right">'+esc(p.name)+'</td>'+
       '<td>'+MONTHS[m-1]+'</td><td>'+y+'</td>'+
-      Array.from({length:15},(_,k)=>'<td>'+(days[k]?pad(days[k])+'/'+pad(m):'')+'</td>').join('')+
-      '<td><b>'+days.length+'</b></td><td></td><td style="text-align:right;font-size:8px">'+esc(statement(p.nid,y,m))+'</td></tr>';
+      Array.from({length:15},(_,k)=>'<td>'+(days[k]||'')+'</td>').join('')+
+      '<td><b>'+days.length+'</b></td><td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m))+'</td></tr>';
   }).join('');
   const total = list.reduce((a,p)=>a+sessionsOf(p.nid,y,m).length,0);
-  const foot = '<tr><td colspan="5"><b>الإجمالي</b></td>'+Array.from({length:15},()=>'<td></td>').join('')+
+  const foot = '<tr><td colspan="5"><b>الإجمالي الكلي</b></td>'+Array.from({length:15},()=>'<td></td>').join('')+
     '<td><b>'+total+'</b></td><td colspan="2"></td></tr>';
   $('#printArea').innerHTML = head+'<table class="tbl">'+th+body+foot+'</table>';
-  window.print();
 }
+function printMonthly(){ buildPrint(); window.print(); }
 
 /* ---------- excel export ---------- */
 function fcell(f){ return { t:'n', f:f }; }
@@ -509,20 +509,24 @@ function exportExcel(){
   ws1['!cols'] = [6,17,30,14,13,12,12,16,16,14,12,11,13].map(w => ({wch:w}));
   XLSX.utils.book_append_sheet(wb, ws1, 'المرضى الحاليين');
 
+  // تقرير شهري — نفس شكل بيان التوقيعات
   const y = ui.mY, m = ui.mM, list = activeInMonth(y, m);
-  const h2 = ['م','الرقم القومي','الاسم','الشهر','السنة'].concat(Array.from({length:15},(_,i)=>'جلسة '+(i+1))).concat(['الإجمالي','ملاحظات','البيان النهائي']);
-  const a2 = [h2.map(scell)];
+  const a2 = [[scell('بيان عدد جلسات الغسيل الكلوي — شهري')]];
+  a2.push(['م','الرقم القومي','الاسم','الشهر','السنة'].map(scell)
+    .concat(Array.from({length:15},(_,i)=>scell(String(i+1))))
+    .concat(['الإجمالي','ملاحظات','البيان التلقائي'].map(scell)));
   list.forEach((p,i) => {
-    const r = i + 2, days = sessionsOf(p.nid, y, m);
+    const r = i + 3, days = sessionsOf(p.nid, y, m);
     const row = [i+1, scell(p.nid), scell(p.name), scell(MONTHS[m-1]), y];
-    for(let k=0;k<15;k++) row.push(days[k] ? pad(days[k])+'/'+pad(m) : '');
-    row.push(fcell('COUNTA(F'+r+':T'+r+')'));
+    for(let k=0;k<15;k++) row.push(days[k] ? days[k] : '');
+    row.push(fcell('COUNTA(G'+r+':U'+r+')'));
     row.push('');
     row.push(scell(statement(p.nid,y,m)));
     a2.push(row);
   });
-  const ws2 = XLSX.utils.aoa_to_sheet(a2);
-  ws2['!cols'] = [5,17,28,10,7].concat(Array(15).fill(8)).concat([9,14,44]).map(w => ({wch:w}));
+  const ws2 = XLSX.utils.aoa_to_sheet(a2, { sheetStubs:true });
+  ws2['!cols'] = [5,17,28,10,7].concat(Array(15).fill(5)).concat([9,14,52]).map(w => ({wch:w}));
+  ws2['!merges'] = [{ s:{r:0,c:0}, e:{r:0,c:23} }];
   XLSX.utils.book_append_sheet(wb, ws2, 'تقرير شهري');
 
   const dec = activePatients().filter(p => p.end).sort((a,b) => a.end < b.end ? -1 : 1);
@@ -688,6 +692,13 @@ function viewWelcome(){
   load();
   const h = (location.hash||'').replace('#','');
   if(h && (['patients','monthly','decisions','more','gov','archive','renew','search','dash','settings'].indexOf(h)>=0)) route = h;
+  if((location.search||'').indexOf('print=1') >= 0){
+    const q = new URLSearchParams(location.search);
+    ui.mM = +(q.get('m') || ui.mM); ui.mY = +(q.get('y') || ui.mY);
+    route = 'monthly'; render(); buildPrint();
+    document.body.classList.add('preview-print');
+    return;
+  }
   if(!S.patients.length){
     renderTabs();
     $('#ver').textContent = versionLabel();
