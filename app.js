@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 33;
+const APP_VERSION = 37;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -256,7 +256,10 @@ function viewPatients(){
   '</div>'+
   '<div class="btns" style="margin-bottom:10px">'+
     '<button class="btn teal sm" data-act="new">+ مريض جديد</button>'+
-    '<button class="btn ghost sm" data-act="importSess">📥 رفع ملف الجلسات</button>'+
+    '<label class="btn ghost sm filelabel">📥 رفع ملف الجلسات'+
+      '<input type="file" class="fileinput" data-mode="sess" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
+    '</label>'+
+    '<button class="btn ghost sm" data-act="sessCsv">لصق بيانات CSV</button>'+
     '<button class="btn ghost sm" data-act="go" data-r="search">بحث شامل</button>'+
   '</div>'+
   (rows || '<div class="empty">مفيش نتائج</div>')+
@@ -814,11 +817,10 @@ function viewSettings(){
       '<button class="btn teal wide" data-act="forceUpdate">تحديث التطبيق (جيب آخر نسخة)</button>'+
       '<button class="btn wide" data-act="exportExcel">تصدير إكسل (شيتات + معادلات)</button>'+
       '<button class="btn ghost wide" data-act="backup">نسخة احتياطية (ملف JSON)</button>'+
-      '<button class="btn ghost wide" data-act="restore">استرجاع نسخة احتياطية</button>'+
-      '<button class="btn ghost wide" data-act="importXlsx">استيراد ملف الإكسل الأصلي</button>'+
+      '<label class="btn ghost wide filelabel">استرجاع نسخة احتياطية<input type="file" class="fileinput" data-mode="json" accept=".json,application/json"></label>'+
+      '<label class="btn ghost wide filelabel">استيراد ملف الإكسل الأصلي<input type="file" class="fileinput" data-mode="xlsx" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"></label>'+
       '<button class="btn red wide" data-act="wipe">مسح كل البيانات</button>'+
     '</div>'+
-    '<input type="file" id="filePick" accept=".json,.xlsx,.xls" style="display:none">'+
   '</div>'+
   '<div class="card"><div class="sub" style="margin:0">البيانات كلها محفوظة على تليفونك بس. مفيش أي بيانات على السيرفر — الموقع فيه الكود فقط.</div></div>'+
   '<div class="sub" style="text-align:center">'+versionLabel()+' · '+S.patients.length+' مريض · '+S.archive.length+' أرشيف</div>';
@@ -861,6 +863,8 @@ document.addEventListener('click', e => {
   else if(a==='importStmt'){ pickStatementPdf(); }
   else if(a==='importStmtXls'){ pickStatementXlsx(); }
   else if(a==='importSess'){ pickFile('sess'); }
+  else if(a==='sessCsv'){ sessCsvForm(); }
+  else if(a==='saveSessCsv'){ saveSessCsv(); }
   else if(a==='monthFilePdf'){ exportMonthFilePdf(); }
   else if(a==='monthFileXls'){ exportMonthFileExcel(); }
   else if(a==='ksPick'){ ui.ksNid = el.dataset.nid; ui.ksQ = ''; render(); }
@@ -901,7 +905,12 @@ document.addEventListener('change', e => {
   if(e.target.id==='ks_fy'){ ui.ksFY = +e.target.value; render(); }
   if(e.target.id==='ks_tm'){ ui.ksTM = +e.target.value; render(); }
   if(e.target.id==='ks_ty'){ ui.ksTY = +e.target.value; render(); }
-  if(e.target.id==='filePick'){ handleFile(e.target.files[0]); }
+  if(e.target.classList && e.target.classList.contains('fileinput')){
+    const f = e.target.files && e.target.files[0];
+    const md = e.target.dataset.mode || '';
+    try{ e.target.value = ''; }catch(err){}
+    handleFile(f, md);
+  }
 });
 
 /* ---------- print ---------- */
@@ -1231,45 +1240,253 @@ function backup(){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-function pickFile(mode){ const el = $('#filePick'); el.dataset.mode = mode; el.value = ''; el.click(); }
-function handleFile(file){
-  if(!file) return;
-  const rd = new FileReader();
-  if(file.name.toLowerCase().endsWith('.json')){
-    rd.onload = () => {
-      try{
-        const obj = JSON.parse(rd.result);
+function pickFile(mode){
+  const el = document.querySelector('.fileinput[data-mode="'+(mode||'')+'"]') || document.querySelector('.fileinput');
+  if(!el){ alert('منتقي الملفات مش جاهز — اقفل التطبيق وافتحه تاني'); return; }
+  el.dataset.mode = mode || el.dataset.mode || '';
+  try{ el.value = ''; }catch(e){}
+  el.click();
+}
+function busyBox(msg){
+  openModal('<h3 style="text-align:center">'+esc(msg)+'</h3>'+
+    '<div class="sub" style="text-align:center">استنى لحظات… متقفلش الشاشة</div>'+
+    '<div style="text-align:center;font-size:26px;margin-top:6px">⏳</div>');
+}
+function readFileBuffer(file){
+  if(file.arrayBuffer) return file.arrayBuffer();
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(r.error || new Error('قراءة الملف فشلت'));
+    r.readAsArrayBuffer(file);
+  });
+}
+function readFileText(file){
+  if(file.text) return file.text();
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(r.error || new Error('قراءة الملف فشلت'));
+    r.readAsText(file);
+  });
+}
+function handleFile(file, mode){
+  if(!file){ return; }
+  mode = mode || '';
+  const isJson = /\.json$/i.test(file.name || '') || mode === 'json';
+  if(file.size > 30 * 1024 * 1024){ alert('الملف كبير جدًا (أكبر من ٣٠ ميجا) — مش هينفع يتقرا على التليفون'); return; }
+  busyBox(isJson ? 'بيرجع النسخة الاحتياطية…' : 'بيقرا الملف…');
+  setTimeout(async () => {
+    try{
+      if(isJson){
+        const obj = JSON.parse(await readFileText(file));
         if(!obj || !Array.isArray(obj.patients)) throw new Error('ملف غير صالح');
-        if(!confirm('هيتم استبدال البيانات الحالية بـ '+obj.patients.length+' مريض. تكمل؟')) return;
+        if(!confirm('هيتم استبدال البيانات الحالية بـ '+obj.patients.length+' مريض. تكمل؟')){ closeModal(); return; }
         S = Object.assign(blankState(), obj);
         S.settings = Object.assign({}, DEFAULT_SETTINGS, obj.settings || {});
         if(!S.sessions) S.sessions = {};
-        save(); render(); alert('تم استرجاع النسخة');
-      }catch(err){ alert('الملف مش مقروء: '+err.message); }
-    };
-    rd.readAsText(file);
-  } else {
-    const mode = ($('#filePick') && $('#filePick').dataset.mode) || '';
-    rd.onload = () => {
-      try{
-        const buf = new Uint8Array(rd.result);
+        if(!S.msess) S.msess = {};
+        save(); render(); closeModal(); alert('تم استرجاع النسخة');
+      } else {
+        const buf = new Uint8Array(await readFileBuffer(file));
         if(mode === 'sess') importSessionsWorkbook(buf);
         else importWorkbook(buf);
       }
-      catch(err){ alert('الملف مش مقروء: '+err.message); }
-    };
-    rd.readAsArrayBuffer(file);
-  }
+    }catch(err){
+      closeModal();
+      alert('الملف مش مقروء: ' + (err && err.message ? err.message : String(err)) + '\n\nلو الملف كبير، جرّب تبعته لنفسك على التليفون وتفتحه من «الملفات» تاني.');
+    }
+  }, 80);
 }
 function sheetRows(ws){ return XLSX.utils.sheet_to_json(ws, { header:1, raw:true, defval:null, blankrows:true, range:0 }); }
-function importSessionsWorkbook(buf){
-  if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
-  const wb = XLSX.read(buf, { type:'array', cellDates:true, sheetRows:2000 });
+function sessCsvForm(){
+  openModal(
+    '<h3>لصق بيانات الجلسات (CSV)</h3>'+
+    '<div class="sub">كل سطر: الرقم القومي , الشهر , عدد الجلسات<br>مثال:<br>27405011803131 , 2026-12 , 13</div>'+
+    '<label>الصق السطور هنا</label>'+
+    '<textarea id="sess_csv" rows="10" style="width:100%;font-family:monospace;font-size:12px"></textarea>'+
+    '<div class="btns" style="margin-top:12px">'+
+      '<button class="btn" data-act="saveSessCsv">حفظ</button>'+
+      '<button class="btn ghost" data-act="closeModal">إلغاء</button>'+
+    '</div>'
+  );
+}
+function saveSessCsv(){
+  const el = document.getElementById('sess_csv');
+  const txt = el ? el.value : '';
+  const res = importSessCsv(txt);
+  closeModal();
+  if(!res.rows){ alert('مفيش سطور مفهومة. الشكل: الرقم القومي , 2026-12 , 13'); return; }
+  save(); render();
+  alert('تم: ' + res.rows + ' سطر · ' + res.months + ' شهر\nاتضاف ' + res.added + ' مريض جديد، والباقي اتحدّث بالرقم القومي.');
+}
+function importSessCsv(txt){
+  const lines = String(txt || '').split(/\r?\n/);
+  let rows = 0, months = 0, added = 0;
+  lines.forEach(line => {
+    const t = normDigits(line).trim();
+    if(!t) return;
+    const parts = t.split(/[,;\t]+/).map(x => x.trim()).filter(Boolean);
+    if(parts.length < 3) return;
+    const nid = parts[0].replace(/\D/g, '');
+    let mk = parts[1].replace(/[^0-9\-\/]/g, '');
+    const mm = mk.match(/^(\d{4})[-\/](\d{1,2})/);
+    if(!mm) return;
+    const key = mm[1] + '-' + pad(+mm[2]);
+    const cnt = parseInt(parts[2].replace(/\D/g, ''), 10);
+    if(!nid || !isFinite(cnt)) return;
+    if(!S.msess[nid]) S.msess[nid] = {};
+    S.msess[nid][key] = cnt;
+    if(!S.patients.some(p => p.nid === nid)){
+      S.patients.push({ id: nextId(), nid:nid, name: parts[3] || ('مريض ' + nid), start:'', end:'', dec:'', user:'', pwd:'', mobile:'', exitDate:'', exitReason:'', notes:'' });
+      added++;
+    }
+    rows++; months++;
+  });
+  return { rows:rows, months:months, added:added };
+}
+
+/* ---------- قارئ xlsx سريع (بيقرا أول صفوف الشيت بس، من غير مكتبة) ---------- */
+function zipU16(u8,o){ return u8[o] | (u8[o+1]<<8); }
+function zipU32(u8,o){ return (u8[o] | (u8[o+1]<<8) | (u8[o+2]<<16) | (u8[o+3]<<24)) >>> 0; }
+function zipEntries(u8){
+  let eocd = -1;
+  const stop = Math.max(0, u8.length - 66000);
+  for(let i = u8.length - 22; i >= stop; i--){
+    if(u8[i]===0x50 && u8[i+1]===0x4b && u8[i+2]===0x05 && u8[i+3]===0x06){ eocd = i; break; }
+  }
+  if(eocd < 0) throw new Error('الملف مش ملف إكسل صالح');
+  const count = zipU16(u8, eocd + 10);
+  const cdOff = zipU32(u8, eocd + 16);
+  const map = {};
+  const dec = new TextDecoder('utf-8');
+  let p = cdOff;
+  for(let i=0; i<count; i++){
+    if(!(u8[p]===0x50 && u8[p+1]===0x4b && u8[p+2]===0x01 && u8[p+3]===0x02)) break;
+    const method = zipU16(u8, p + 10);
+    const csize = zipU32(u8, p + 20);
+    const nlen = zipU16(u8, p + 28);
+    const elen = zipU16(u8, p + 30);
+    const clen = zipU16(u8, p + 32);
+    const lho = zipU32(u8, p + 42);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen));
+    map[name] = { method:method, csize:csize, lho:lho };
+    p += 46 + nlen + elen + clen;
+  }
+  return map;
+}
+function zipRawData(u8, ent){
+  const p = ent.lho;
+  const nlen = zipU16(u8, p + 26), elen = zipU16(u8, p + 28);
+  const start = p + 30 + nlen + elen;
+  return u8.subarray(start, start + ent.csize);
+}
+async function inflateHead(raw, maxBytes){
+  if(typeof DecompressionStream === 'undefined') throw new Error('المتصفح ده مش بيدعم فك الضغط');
+  const reader = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const chunks = []; let total = 0;
+  while(total < maxBytes){
+    const r = await reader.read();
+    if(r.done) break;
+    chunks.push(r.value); total += r.value.length;
+  }
+  try{ reader.cancel(); }catch(e){}
+  const out = new Uint8Array(total); let off = 0;
+  chunks.forEach(c => { out.set(c, off); off += c.length; });
+  return out;
+}
+function unxml(t){
+  return String(t).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'")
+    .replace(/&#(\d+);/g, (m,d) => String.fromCharCode(+d)).replace(/&amp;/g,'&');
+}
+function colIndex(letters){
+  let n = 0;
+  for(let i=0; i<letters.length; i++) n = n * 26 + (letters.charCodeAt(i) - 64);
+  return n - 1;
+}
+function parseSheetRowsFast(xml, shared, maxRows){
+  const rows = [];
+  const rowRe = /<row[^>]*\sr="(\d+)"[^>]*>([\s\S]*?)<\/row>/g;
+  let m;
+  while((m = rowRe.exec(xml))){
+    const cells = {};
+    const cRe = /<c\s+r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+    let cm;
+    while((cm = cRe.exec(m[2]))){
+      const ci = colIndex(cm[1]);
+      const attrs = cm[2] || '';
+      const body = cm[3] || '';
+      const t = (attrs.match(/\st="([^"]+)"/) || [])[1] || '';
+      let val = null;
+      const vRaw = (body.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+      if(t === 's'){ if(vRaw != null) val = shared[+vRaw] != null ? shared[+vRaw] : ''; }
+      else if(t === 'inlineStr'){ const it = (body.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1]; val = it != null ? unxml(it) : ''; }
+      else if(t === 'str' || t === 'e'){ val = vRaw != null ? unxml(vRaw) : ''; }
+      else if(t === 'b'){ val = vRaw === '1'; }
+      else if(vRaw != null && vRaw !== ''){ const n = parseFloat(vRaw); if(!isNaN(n)) val = n; }
+      if(val !== null && val !== '') cells[ci] = val;
+    }
+    const arr = [];
+    Object.keys(cells).forEach(k => { arr[+k] = cells[k]; });
+    rows.push(arr);
+    if(rows.length >= maxRows) break;
+  }
+  return rows;
+}
+async function fastSessionsParse(buf){
+  const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  const entries = zipEntries(u8);
+  const dec = new TextDecoder('utf-8');
+  const readTxt = async (name, maxBytes) => {
+    const e = entries[name];
+    if(!e) return '';
+    const raw = zipRawData(u8, e);
+    const bytes = e.method === 0 ? raw : await inflateHead(raw, maxBytes || 8*1024*1024);
+    return dec.decode(bytes);
+  };
+  const wbXml = await readTxt('xl/workbook.xml', 512*1024);
+  const relsXml = await readTxt('xl/_rels/workbook.xml.rels', 512*1024);
+  const relMap = {};
+  (relsXml.match(/<Relationship[^>]*>/g) || []).forEach(tag => {
+    const id = (tag.match(/Id="([^"]+)"/) || [])[1];
+    const tgt = (tag.match(/Target="([^"]+)"/) || [])[1];
+    if(id && tgt) relMap[id] = tgt.replace(/^\/?xl\//, '').replace(/^\.\//, '');
+  });
+  const sheets = [];
+  (wbXml.match(/<sheet\b[^>]*>/g) || []).forEach(tag => {
+    const nm = (tag.match(/name="([^"]*)"/) || [])[1];
+    const rid = (tag.match(/r:id="([^"]+)"/) || [])[1];
+    if(nm && rid && relMap[rid]) sheets.push({ name: unxml(nm), path: 'xl/' + relMap[rid] });
+  });
+  const norm = x => String(x || '').replace(/\s+/g, '');
+  const target = sheets.find(x => norm(x.name) === norm('عدد الجلسات')) ||
+                 sheets.find(x => norm(x.name).indexOf('عددالجلسات') >= 0);
+  if(!target) throw new Error('مفيش شيت اسمه «عدد الجلسات»');
+  const sharedXml = await readTxt('xl/sharedStrings.xml', 4*1024*1024);
+  const shared = [];
+  (sharedXml.match(/<si>[\s\S]*?<\/si>/g) || []).forEach(si => {
+    const ts = si.match(/<t[^>]*>[\s\S]*?<\/t>/g) || [];
+    shared.push(ts.map(t => unxml(t.replace(/<[^>]+>/g, ''))).join(''));
+  });
+  const sheetXml = await readTxt(target.path, 6*1024*1024);
+  const rows = parseSheetRowsFast(sheetXml, shared, 400);
+  if(!rows.length) throw new Error('الشيت فاضي');
+  return { sheetName: target.name, rows: rows };
+}
+function slowSessionsParse(buf){
+  if(typeof XLSX === 'undefined') throw new Error('مكتبة الإكسل مش محمّلة');
   const norm = n => String(n).replace(/\s+/g,'');
-  let shName = wb.SheetNames.find(n => norm(n) === norm('عدد الجلسات'));
-  if(!shName) shName = wb.SheetNames.find(n => norm(n).indexOf('عددالجلسات') >= 0);
+  let allNames = [];
+  try{ const wb0 = XLSX.read(buf, { type:'array', bookSheets:true }); allNames = wb0.SheetNames || []; }catch(e){}
+  let shName = allNames.find(n => norm(n) === norm('عدد الجلسات'));
+  if(!shName) shName = allNames.find(n => norm(n).indexOf('عددالجلسات') >= 0);
   if(!shName) throw new Error('مفيش شيت اسمه «عدد الجلسات»');
+  const wb = XLSX.read(buf, { type:'array', cellDates:true, dense:true, sheetRows:600, sheets: shName });
   const rows = XLSX.utils.sheet_to_json(wb.Sheets[shName], { header:1, raw:true, defval:null, blankrows:true });
+  return { sheetName: shName, rows: rows };
+}
+function applySessionsGrid(rows, shName){
+  const norm = n => String(n).replace(/\s+/g,'');
   let hr = -1;
   for(let i=0; i<Math.min(rows.length, 20); i++){
     const r = rows[i] || [];
@@ -1312,11 +1529,29 @@ function importSessionsWorkbook(buf){
     }
   }
   S.msess = Object.assign({}, S.msess || {}, msess);
-  save(); render();
-  alert('تم الاستيراد من شيت «'+shName.trim()+'»\n'+
-    rowsIn + ' حالة · ' + cells + ' شهر فيه جلسات\n'+
+  save(); render(); closeModal();
+  alert('تم الاستيراد من شيت «' + String(shName || '').trim() + '»\n' +
+    rowsIn + ' حالة · ' + cells + ' شهر فيه جلسات\n' +
     'اتضاف ' + added + ' مريض جديد، والباقي اتحدّث بالرقم القومي من غير تكرار.');
 }
+async function importSessionsWorkbook(buf){
+  let parsed = null;
+  try{ parsed = await fastSessionsParse(buf); }
+  catch(e){ parsed = null; }
+  if(!parsed){
+    parsed = slowSessionsParse(buf);
+  }
+  try{ applySessionsGrid(parsed.rows, parsed.sheetName); }
+  catch(err){
+    if(parsed && parsed.rows && parsed.rows.length){
+      const alt = slowSessionsParse(buf);
+      applySessionsGrid(alt.rows, alt.sheetName);
+      return;
+    }
+    throw err;
+  }
+}
+
 function monthFileFname(ext){
   return 'بيان جلسات ' + MONTHS[ui.mM-1] + ' ' + ui.mY + ' (من الملف).' + ext;
 }
@@ -1408,7 +1643,7 @@ async function exportMonthFilePdf(){
 }
 
 function importWorkbook(buf){
-  const wb = XLSX.read(buf, { type:'array', cellDates:true });
+  const wb = XLSX.read(buf, { type:'array', cellDates:true, dense:true });
   const names = wb.SheetNames.map(n => n.replace(/\s+/g,''));
   const pick = key => wb.Sheets[wb.SheetNames[names.indexOf(key)]];
   const has = key => names.indexOf(key) >= 0;
@@ -1473,7 +1708,7 @@ function importWorkbook(buf){
   S = blankState();
   patients.forEach((p,i) => { p.id = i+1; });
   S.patients = patients; S.archive = archive; S.renew = renew; S.gov = gov;
-  save(); go('patients');
+  save(); go('patients'); closeModal();
   alert('تم الاستيراد: '+patients.length+' مريض · '+archive.length+' أرشيف · '+renew.length+' تجديد · '+gov.length+' جهة');
 }
 
@@ -1483,11 +1718,10 @@ function viewWelcome(){
   '<div class="card"><div style="font-size:13.5px;line-height:1.7">التطبيق بيشتغل أوفلاين، وكل البيانات بتتحفظ على تليفونك بس — مفيش أي حاجة على النت.</div></div>'+
   '<div class="card"><h2 style="font-size:14px">ابدأ بالبيانات</h2>'+
     '<div class="btns">'+
-      '<button class="btn wide" data-act="importXlsx">استيراد ملف الإكسل</button>'+
-      '<button class="btn ghost wide" data-act="restore">استرجاع نسخة احتياطية</button>'+
+      '<label class="btn wide filelabel">استيراد ملف الإكسل<input type="file" class="fileinput" data-mode="xlsx" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"></label>'+
+      '<label class="btn ghost wide filelabel">استرجاع نسخة احتياطية<input type="file" class="fileinput" data-mode="json" accept=".json,application/json"></label>'+
       '<button class="btn ghost wide" data-act="new">ابدأ فاضي وأضف مريض</button>'+
     '</div>'+
-    '<input type="file" id="filePick" accept=".json,.xlsx,.xls" style="display:none">'+
   '</div>';
 }
 
