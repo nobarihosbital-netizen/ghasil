@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 76;
+const APP_VERSION = 79;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -717,22 +717,59 @@ function ks3Rows(){
     return { label: MONTHS[mo.m-1] + ' ' + mo.y, n: n > 0 ? String(n) : '—' };
   });
 }
+let __pendingFile = null;
 async function saveBytes(bytes, fname, mime){
-  const blob = new Blob([bytes], { type: mime });
-  try{
-    const file = new File([blob], fname, { type: mime });
-    if(navigator.canShare && navigator.canShare({ files:[file] })){
-      await navigator.share({ files:[file], title: fname });
-      showToast('الملف جاهز — اختار «حفظ في الملفات»');
+  const type = mime || 'application/octet-stream';
+  const blob = new Blob([bytes], { type: type });
+  let file = null;
+  try{ file = new File([blob], fname, { type: type }); }catch(e){ file = null; }
+  __pendingFile = file || blob;
+  __pendingFile.__name = fname;
+  if(navigator.share && file){
+    try{
+      if(!navigator.canShare || navigator.canShare({ files:[file] })){
+        await navigator.share({ files:[file] });
+        showToast('الملف جاهز');
+        return;
+      }
+    }catch(e){ if(e && e.name === 'AbortError') return; }
+  }
+  openModal('<h3 style="margin:0 0 6px">الملف جاهز</h3>'+
+    '<div class="sub" style="word-break:break-word">'+esc(fname)+'</div>'+
+    '<button class="btn teal" data-act="savePending" style="width:100%;margin-top:12px">حفظ الملف</button>'+
+    '<div class="sub" style="margin-top:8px;text-align:center">على الآيفون: «حفظ في الملفات» ← «التنزيلات». لو سأل: اختار «استبدال».</div>'+
+    '<div style="margin-top:8px"><button class="btn ghost sm" data-act="closeModal" style="width:100%">إلغاء</button></div>');
+}
+async function savePending(){
+  const f = __pendingFile;
+  if(!f) return;
+  const nm = f.__name || f.name || 'ملف';
+  if(window.showSaveFilePicker){
+    try{
+      const h = await window.showSaveFilePicker({ suggestedName: nm });
+      const w = await h.createWritable();
+      await w.write(f);
+      await w.close();
+      closeModal();
+      showToast('الملف اتحفظ');
       return;
-    }
-  }catch(e){ if(e && e.name === 'AbortError') return; }
-  const url = URL.createObjectURL(blob);
+    }catch(e){ if(e && e.name === 'AbortError') return; }
+  }
+  if(navigator.share && typeof File !== 'undefined' && f instanceof File){
+    try{
+      await navigator.share({ files:[f] });
+      closeModal();
+      showToast('الملف اتحفظ');
+      return;
+    }catch(e){ if(e && e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(f);
   const a = document.createElement('a');
-  a.href = url; a.download = fname;
+  a.href = url; a.download = nm; a.rel = 'noopener';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  showToast('الملف نزل على الجهاز');
+  closeModal();
+  showToast('الملف نزل — لو مش لاقيه: الملفات ← التنزيلات');
 }
 
 /* ---- كاتب xlsx بسيط مع تنسيق (SheetJS المجاني بيرمي الأنماط) ---- */
@@ -1638,6 +1675,7 @@ document.addEventListener('click', e => {
     }
   }
   else if(a==='closeModal'){ closeModal(); }
+  else if(a==='savePending'){ savePending(); }
   else if(a==='pfilter'){ ui.pfilter = el.dataset.f; render(); }
   else if(a==='afilter'){ ui.afilter = el.dataset.f; render(); }
   else if(a==='archiveEdit'){ archiveForm(+el.dataset.i); }
@@ -2055,7 +2093,7 @@ function exportExcel(){
 /* ---------- backup / restore / import ---------- */
 async function backup(){
   const data = JSON.stringify(S, null, 1);
-  const fname = 'الغسيل الكلوي - نسخة احتياطية - ' + todayISO() + '.json';
+  const fname = 'الغسيل الكلوي - نسخة احتياطية.json';
   const blob = new Blob([data], { type:'application/json' });
   try{
     const file = new File([blob], fname, { type:'application/json' });
