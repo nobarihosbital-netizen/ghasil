@@ -1,11 +1,11 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 24;
+const APP_VERSION = 25;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
-  header1: 'محاسب 01111408856',
+  header1: '',
   header2: 'مستشفى النوبارية المركزي',
   version: 1
 };
@@ -48,7 +48,7 @@ function load(){
   if(!S.patients) S = blankState();
   S.settings = Object.assign({}, DEFAULT_SETTINGS, S.settings || {});
   if(S.settings.header2 === 'إدارة الحاج عيد ابو جبل') S.settings.header2 = DEFAULT_SETTINGS.header2;
-  if(S.settings.header1 === 'محاسب محمد سيد عبدالسلام 01111408856') S.settings.header1 = DEFAULT_SETTINGS.header1;
+  if(S.settings.header1 === 'محاسب محمد سيد عبدالسلام 01111408856' || S.settings.header1 === 'محاسب 01111408856') S.settings.header1 = DEFAULT_SETTINGS.header1;
   if(!S.sessions) S.sessions = {};
   return S;
 }
@@ -554,7 +554,8 @@ function buildPrint(mode){
   const monthTxt = MONTHS[m-1] + ' ' + y;
   const title = uptoTotal ? ('كشف حساب تجهيز — عدد الجلسات الغسيل الكلوي شهري — ' + monthTxt)
                           : ('بيان عدد الجلسات الغسيل الكلوي شهري — ' + monthTxt);
-  const head = '<div class="pheadwrap"><div class="phead"><div>'+esc(S.settings.header1)+'</div><div>'+esc(S.settings.header2)+'</div></div>'+
+  const h1 = (S.settings.header1 || '').trim();
+  const head = '<div class="pheadwrap"><div class="phead">'+(h1 ? '<div>'+esc(h1)+'</div>' : '')+'<div>'+esc(S.settings.header2)+'</div></div>'+
     '<div class="ptitle">'+title+'</div></div>';
   const th = '<tr><th>م</th><th>الرقم القومي</th><th>الاسم</th><th>الشهر</th><th>السنة</th>'+
     Array.from({length:15},(_,i)=>'<th>'+(i+1)+'</th>').join('')+

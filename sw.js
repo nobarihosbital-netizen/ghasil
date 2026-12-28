@@ -1,8 +1,8 @@
-const CACHE = 'ghasil-v29';
+const CACHE = 'ghasil-v30';
 const SHELL = [
   './', './index.html',
-  './style.css?v=24', './app.js?v=24',
-  './xlsx.full.min.js?v=24', './pdf.min.js?v=24','./html2canvas.min.js?v=24','./jspdf.umd.min.js?v=24', './pdf.worker.min.js?v=24',
+  './style.css?v=25', './app.js?v=25',
+  './xlsx.full.min.js?v=25', './pdf.min.js?v=25','./html2canvas.min.js?v=25','./jspdf.umd.min.js?v=25', './pdf.worker.min.js?v=25',
   './manifest.webmanifest', './icon-192.png', './icon-512.png'
 ];
 
