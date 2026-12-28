@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -563,12 +563,12 @@ function buildPrint(mode){
     return '<tr><td>'+(i+1)+'</td><td>'+esc(p.nid)+'</td><td style="text-align:right">'+esc(p.name)+'</td>'+
       '<td>'+MONTHS[m-1]+'</td><td>'+y+'</td>'+
       Array.from({length:15},(_,k)=>'<td>'+(days[k]||'')+'</td>').join('')+
-      '<td><b>'+days.length+'</b></td>'+(uptoTotal ? '' : '<td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</td>')+'</tr>';
+      '<td>'+(uptoTotal ? '' : '<b>'+days.length+'</b>')+'</td>'+(uptoTotal ? '' : '<td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</td>')+'</tr>';
   });
   const body = rowArr.join('');
   const total = list.reduce((a,p)=>a+sessionsOf(p.nid,y,m).length,0);
   const foot = '<tr><td colspan="5"><b>الإجمالي الكلي</b></td>'+Array.from({length:15},()=>'<td></td>').join('')+
-    '<td><b>'+total+'</b></td>'+(uptoTotal ? '' : '<td colspan="2"></td>')+'</tr>';
+    '<td>'+(uptoTotal ? '' : '<b>'+total+'</b>')+'</td>'+(uptoTotal ? '' : '<td colspan="2"></td>')+'</tr>';
   const signs = '<div class="pfoot">'+
       '<div class="pf-item"><div class="pf-lbl">المختص</div><div class="pf-line"></div></div>'+
       '<div class="pf-item"><div class="pf-lbl">يعتمد مدير مستشفى</div><div class="pf-line"></div></div>'+
