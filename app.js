@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 48;
+const APP_VERSION = 49;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -119,13 +119,12 @@ function activeInMonth(y, m){
 }
 
 /* المرضى الشغالين (مش خارج ومش منتهي) — دول اللي بيطلعوا في بيان الشهر، ولو مفيش جلسات يبقى ٠ */
-function monthPatients(y, m){
-  return S.patients.filter(p => {
-    if(p.exitReason) return false;
-    if(statusOf(p).k === 'exp') return false;
-    return true;
-  });
+function currentPatients(){
+  const any = S.patients.some(p => p.cur === true);
+  if(any) return S.patients.filter(p => p.cur === true && !p.exitReason);
+  return S.patients.filter(p => !p.exitReason && statusOf(p).k !== 'exp');
 }
+function monthPatients(y, m){ return currentPatients(); }
 function sessKey(nid, y, m){ return nid+'|'+y+'|'+m; }
 function sessionsOf(nid, y, m){ return S.sessions[sessKey(nid,y,m)] || []; }
 function mkey(y, m){ return y + '-' + pad(m); }
@@ -299,7 +298,7 @@ function viewPatients(){
   '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>';
 }
 function viewCurrent(){
-  const all = S.patients.filter(p => p.cur === true);
+  const all = currentPatients();
   const q = (ui.cq || '').trim();
   let list = all;
   if(q) list = list.filter(p => (p.name||'').includes(q) || (p.nid||'').includes(q) || (p.user||'').includes(q));
