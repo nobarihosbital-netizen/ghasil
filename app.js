@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 20;
+const APP_VERSION = 21;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -574,7 +574,7 @@ function buildPrint(mode){
       '<div class="pf-item"><div class="pf-lbl">يعتمد مدير مستشفى</div><div class="pf-line"></div></div>'+
     '</div>';
   window.__printParts = { head:head, th:th, rows:rowArr, foot:foot, signs:signs };
-  $('#printArea').innerHTML = head+'<table class="tbl"><thead>'+th+'</thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table>'+signs;
+  $('#printArea').innerHTML = head+'<table class="tbl tall"><thead>'+th+'</thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table>'+signs;
 }
 function printMonthly(mode){ buildPrint(mode); window.print(); }
 
@@ -598,21 +598,34 @@ async function exportMonthlyPdf(mode){
 
   const { jsPDF } = window.jspdf;
   const pdf = new jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
-  const pw = 297, ph = 210, m = 6;
+  const pw = 297, ph = 210, m = 4;
   const imgW = pw - m*2;
   try{
+    // توقيعات مرة واحدة، وتترسم تحت كل صفحة
+    let signsCv = null, footHmm = 0;
+    if(parts.signs){
+      const sBox = document.createElement('div');
+      sBox.setAttribute('style', 'position:fixed;left:-10000px;top:0;width:1400px;background:#fff;padding:8px');
+      sBox.innerHTML = parts.signs;
+      document.body.appendChild(sBox);
+      signsCv = await h2c(sBox);
+      sBox.remove();
+      footHmm = Math.min(16, signsCv.height * imgW / signsCv.width);
+    }
+    const maxH = ph - m*2 - footHmm - 2;
     for(let pi=0; pi<chunks.length; pi++){
       const isLast = (pi === chunks.length - 1);
       el.innerHTML = (parts.head || '') +
-        '<table class="tbl"><thead>'+(parts.th || '')+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
-        (isLast ? '<tfoot>'+(parts.foot || '')+'</tfoot>' : '')+'</table>' + (parts.signs || '');
+        '<table class="tbl tall"><thead>'+(parts.th || '')+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
+        (isLast ? '<tfoot>'+(parts.foot || '')+'</tfoot>' : '')+'</table>';
       await sleep(40);
       const cv = await h2c(el);
-      let imgH = cv.height * imgW / cv.width;
-      const maxH = ph - m*2;
-      if(imgH > maxH) imgH = maxH;
+      let imgW2 = imgW, imgH = cv.height * imgW / cv.width;
+      if(imgH > maxH){ imgW2 = imgW * maxH / imgH; imgH = maxH; }
+      const x = m + (imgW - imgW2)/2;
       if(pi) pdf.addPage();
-      pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', m, m, imgW, imgH);
+      pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', x, m, imgW2, imgH);
+      if(signsCv) pdf.addImage(signsCv.toDataURL('image/jpeg', 0.92), 'JPEG', m, ph - m - footHmm, imgW, footHmm);
     }
   }catch(e){
     el.setAttribute('style', prev);
