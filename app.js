@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 93;
+const APP_VERSION = 94;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -401,17 +401,17 @@ function expiringTableHtml(){
   const rows = expiringRows();
   const h2 = S.settings.header2 || 'مستشفى النوبارية المركزي';
   const late = rows.filter(r => r.days < 0).length;
-  const th = ['م','الاسم','الرقم القومي','رقم القرار','انتهاء القرار','الأيام','الجلسات','الحالة','الشهر'];
+  const th = ['م','الاسم','الرقم القومي','رقم القرار','انتهاء القرار','الأيام','الحالة'];
   const head = '<tr>' + th.map(t => '<th style="background:#12343F;color:#fff;font-size:11px;font-weight:800;padding:6px 4px;border:1px solid #12343F;text-align:center">'+t+'</th>').join('') + '</tr>';
   const body = rows.map((r,i) => {
     const bg = i % 2 ? '#F4F9FA' : '#FFFFFF';
     const lateTxt = r.days < 0 ? ('متأخر ' + Math.abs(r.days) + ' يوم') : (r.days === 0 ? 'النهاردة' : ('باقي ' + r.days + ' يوم'));
-    const cells = [i+1, r.name, r.nid, r.dec || '—', fmt(r.end), lateTxt, r.sess, r.label, (r.thisMonth ? w.curLabel : w.nextLabel)];
+    const cells = [i+1, r.name, r.nid, r.dec || '—', fmt(r.end), lateTxt, r.label];
     return '<tr>' + cells.map((c,k) => {
       const st = 'font-size:10.5px;padding:5px 4px;border:1px solid #9FB8BF;background:'+bg+';'+
         (k===1 ? 'text-align:right;font-weight:700' : 'text-align:center')+
         (k===5 && r.days < 0 ? ';color:#B3261E;font-weight:800' : '')+
-        (k===7 ? ';font-weight:800' : '');
+        (k===6 ? ';font-weight:800' : '');
       return '<td style="'+st+'">'+esc(c)+'</td>';
     }).join('') + '</tr>';
   }).join('');
@@ -423,9 +423,9 @@ function expiringTableHtml(){
     '</div>'+
     '<div style="font-size:11px;margin-bottom:6px">عدد الحالات: <b>'+rows.length+'</b> — منتهي: <b style="color:#B3261E">'+late+'</b> — لسه بينتهي: <b>'+ (rows.length-late) +'</b></div>'+
     '<table style="width:100%;border-collapse:collapse;table-layout:fixed">'+
-      '<colgroup><col style="width:4%"><col style="width:25%"><col style="width:15%"><col style="width:14%"><col style="width:10%"><col style="width:11%"><col style="width:6%"><col style="width:9%"><col style="width:6%"></colgroup>'+
+      '<colgroup><col style="width:5%"><col style="width:30%"><col style="width:17%"><col style="width:16%"><col style="width:12%"><col style="width:11%"><col style="width:9%"></colgroup>'+
       '<thead>'+head+'</thead><tbody>'+body+'</tbody></table>'+
-    '<div style="font-size:9.5px;color:#5A6672;margin-top:6px;text-align:center">الأيام: بالسالب = متأخر · الجلسات = إجمالي الجلسات المسجّلة للمريض</div>'+
+    '<div style="font-size:9.5px;color:#5A6672;margin-top:6px;text-align:center">الأيام: بالسالب = متأخر</div>'+
   '</div>';
 }
 function expiringXlsx(){
