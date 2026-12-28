@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 40;
+const APP_VERSION = 41;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -374,7 +374,9 @@ function viewMonthly(){
     '</div>'+
     '<div class="btns" style="margin-top:8px">'+
       '<button class="btn sm" data-act="exportStatement">كشف حساب تجهيز</button>'+
-      '<button class="btn ghost sm" data-act="importStmtXls">رفع بيان إكسل</button>'+
+      '<label class="btn ghost sm filelabel">📥 رفع ملف الجلسات (إكسل)'+
+        '<input type="file" class="fileinput" data-mode="sess" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
+      '</label>'+
       '<button class="btn ghost sm" data-act="exportExcel">تصدير إكسل (كل الشيتات)</button>'+
     '</div>'+
     (fstat.patients ? '<div class="btns" style="margin-top:8px">'+
@@ -1086,7 +1088,6 @@ document.addEventListener('click', e => {
   else if(a==='exportMonthXls'){ exportMonthlyExcel(); }
   else if(a==='exportStatement'){ exportMonthlyPdf('total'); }
   else if(a==='importStmt'){ pickStatementPdf(); }
-  else if(a==='importStmtXls'){ pickStatementXlsx(); }
   else if(a==='importSess'){ pickFile('sess'); }
   else if(a==='sessCsv'){ sessCsvForm(); }
   else if(a==='saveSessCsv'){ saveSessCsv(); }
@@ -1096,7 +1097,6 @@ document.addEventListener('click', e => {
   else if(a==='ksClear'){ ui.ksNid = ''; ui.ksQ = ''; render(); }
   else if(a==='ksPdf'){ exportKSPdf(); }
   else if(a==='ksXls'){ exportKSExcel(); }
-  else if(a==='saveStmtImport'){ saveStmtImport(); }
   else if(a==='exportExcel'){ exportExcel(); }
   else if(a==='listPdf'){ exportListPdf(); }
   else if(a==='listExcel'){ exportListExcel(); }
@@ -1456,14 +1456,24 @@ function exportExcel(){
 }
 
 /* ---------- backup / restore / import ---------- */
-function backup(){
+async function backup(){
   const data = JSON.stringify(S, null, 1);
+  const fname = 'الغسيل الكلوي - نسخة احتياطية - ' + todayISO() + '.json';
   const blob = new Blob([data], { type:'application/json' });
+  try{
+    const file = new File([blob], fname, { type:'application/json' });
+    if(navigator.canShare && navigator.canShare({ files:[file] })){
+      await navigator.share({ files:[file], title: fname });
+      showToast('النسخة جاهزة — اختار «حفظ في الملفات»');
+      return;
+    }
+  }catch(e){ if(e && e.name === 'AbortError') return; }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'الغسيل الكلوي - نسخة احتياطية.json';
+  a.download = fname;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  showToast('النسخة نزلت على الجهاز');
 }
 function pickFile(mode){
   const el = document.querySelector('.fileinput[data-mode="'+(mode||'')+'"]') || document.querySelector('.fileinput');
