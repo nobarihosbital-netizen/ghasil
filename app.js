@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -409,13 +409,76 @@ function viewArchive(){
     '<button class="btn '+(ui.afilter===r?'':'ghost')+' sm" data-act="afilter" data-f="'+esc(r)+'">'+esc(r)+' '+n+'</button>').join('');
   let list = S.archive;
   if(ui.afilter!=='all') list = list.filter(a => (a.reason||'غير محدد') === ui.afilter);
-  const rows = list.map(a => '<div class="rowline"><div style="min-width:0"><div class="nm">'+esc(a.name)+'</div>'+
+  const rows = list.map(a => '<div class="rowline" data-act="archiveEdit" data-i="'+S.archive.indexOf(a)+'"><div style="min-width:0"><div class="nm">'+esc(a.name)+'</div>'+
     '<div class="meta">'+esc(a.nid)+(a.death?(' · '+fmt(a.death)):'')+(a.notes?(' · '+esc(a.notes)):'')+'</div></div>'+
     '<div class="side"><span class="pill p-exit">'+esc(a.reason||'غير محدد')+'</span></div></div>').join('');
   return '<h2>الأرشيف</h2><div class="sub">'+S.archive.length+' حالة خرجت من الملف الأصلي</div>'+
     '<div class="btns" style="margin-bottom:10px">'+
       '<button class="btn '+(ui.afilter==='all'?'':'ghost')+' sm" data-act="afilter" data-f="all">الكل</button>'+chips+
     '</div>'+(rows || '<div class="empty">مفيش حالات</div>');
+}
+function archiveForm(i){
+  const a = S.archive[i];
+  if(!a) return;
+  const reasons = EXIT_REASONS.slice();
+  if(a.reason && reasons.indexOf(a.reason)<0) reasons.push(a.reason);
+  openModal(
+    '<h3>تعديل حالة من الأرشيف</h3>'+
+    '<div class="sub">'+esc(a.name||'')+' — '+esc(a.nid||'')+'</div>'+
+    '<label>الاسم</label><input type="text" id="a_name" value="'+esc(a.name||'')+'">'+
+    '<label>الرقم القومي</label><input type="text" id="a_nid" inputmode="numeric" value="'+esc(a.nid||'')+'">'+
+    '<div class="grid2">'+
+      '<div><label>سبب الخروج</label><select id="a_reason"><option value="">— غير محدد —</option>'+
+        reasons.map(r => '<option value="'+esc(r)+'"'+(a.reason===r?' selected':'')+'>'+esc(r)+'</option>').join('')+
+      '</select></div>'+
+      '<div><label>تاريخ الخروج / الوفاة</label><input type="date" id="a_date" value="'+esc(a.death||'')+'"></div>'+
+    '</div>'+
+    '<div class="grid2">'+
+      '<div><label>بداية القرار</label><input type="date" id="a_start" value="'+esc(a.start||'')+'"></div>'+
+      '<div><label>انتهاء القرار</label><input type="date" id="a_end" value="'+esc(a.end||'')+'"></div>'+
+    '</div>'+
+    '<label>رقم القرار</label><input type="text" id="a_dec" inputmode="numeric" value="'+esc(a.dec||'')+'">'+
+    '<label>ملاحظات</label><input type="text" id="a_notes" value="'+esc(a.notes||'')+'">'+
+    '<div class="btns" style="margin-top:12px">'+
+      '<button class="btn" data-act="saveArchive" data-i="'+i+'">حفظ التعديل</button>'+
+    '</div>'+
+    '<div class="btns" style="margin-top:10px">'+
+      '<button class="btn teal wide" data-act="restoreArchive" data-i="'+i+'">↩ إرجاع للمرضى (يضيفه في أسماء المرضى)</button>'+
+    '</div>'+
+    '<div class="btns" style="margin-top:10px">'+
+      '<button class="btn ghost" data-act="delArchive" data-i="'+i+'">حذف من الأرشيف</button>'+
+      '<button class="btn ghost" data-act="closeModal">إلغاء</button>'+
+    '</div>'
+  );
+}
+function readArchiveFields(){
+  const g = s => { const el = $('#'+s); return el ? el.value.trim() : ''; };
+  return { name:g('a_name'), nid:code(g('a_nid')), reason:g('a_reason'), death:g('a_date'),
+    start:g('a_start'), end:g('a_end'), dec:code(g('a_dec')), notes:g('a_notes') };
+}
+function saveArchive(i){
+  const a = S.archive[i]; if(!a) return;
+  const f = readArchiveFields();
+  if(!f.name || !f.nid){ alert('الاسم والرقم القومي مطلوبين'); return; }
+  Object.assign(a, f);
+  save(); closeModal(); render(); showToast('اتحفظ التعديل');
+}
+function restoreArchive(i){
+  const a = S.archive[i]; if(!a) return;
+  const f = readArchiveFields();
+  if(!f.name || !f.nid){ alert('الاسم والرقم القومي مطلوبين'); return; }
+  if(S.patients.some(p => p.nid === f.nid)){ alert('الرقم القومي ده موجود بالفعل في أسماء المرضى'); return; }
+  if(!confirm('هيترجع «'+f.name+'» لأسماء المرضى ويتشال من الأرشيف. تكمل؟')) return;
+  S.patients.push({ id: nextId(), nid: f.nid, name: f.name, start: f.start || '', end: f.end || '',
+    dec: f.dec || '', user:'', pwd:'', mobile:'', exitDate:'', exitReason:'', notes: f.notes || '' });
+  S.archive.splice(i, 1);
+  save(); closeModal(); render(); showToast('رجع لأسماء المرضى');
+}
+function delArchive(i){
+  const a = S.archive[i]; if(!a) return;
+  if(!confirm('يتشال «'+(a.name||'')+'» من الأرشيف خالص؟')) return;
+  S.archive.splice(i, 1);
+  save(); closeModal(); render();
 }
 function viewRenew(){
   const rows = S.renew.map(r => {
@@ -441,7 +504,7 @@ function viewSearch(){
       '<div class="meta">'+esc(p.nid)+' · '+esc(p.user||'')+' · '+(p.end?fmt(p.end):'—')+'</div></div>'+
       '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
   }).join('');
-  const ar = ares.map(a => '<div class="rowline"><div style="min-width:0"><div class="nm">'+esc(a.name)+'</div>'+
+  const ar = ares.map(a => '<div class="rowline" data-act="archiveEdit" data-i="'+S.archive.indexOf(a)+'"><div style="min-width:0"><div class="nm">'+esc(a.name)+'</div>'+
     '<div class="meta">'+esc(a.nid)+' · أرشيف</div></div><div class="side"><span class="pill p-exit">'+esc(a.reason||'غير محدد')+'</span></div></div>').join('');
   return '<h2>بحث شامل</h2>'+
     '<div class="searchbar"><input type="text" id="sq" placeholder="اسم / رقم قومي / يوزر / رقم قرار" value="'+esc(ui.sq)+'"></div>'+
@@ -507,6 +570,10 @@ document.addEventListener('click', e => {
   else if(a==='closeModal'){ closeModal(); }
   else if(a==='pfilter'){ ui.pfilter = el.dataset.f; render(); }
   else if(a==='afilter'){ ui.afilter = el.dataset.f; render(); }
+  else if(a==='archiveEdit'){ archiveForm(+el.dataset.i); }
+  else if(a==='saveArchive'){ saveArchive(+el.dataset.i); }
+  else if(a==='restoreArchive'){ restoreArchive(+el.dataset.i); }
+  else if(a==='delArchive'){ delArchive(+el.dataset.i); }
   else if(a==='forceUpdate'){ forceUpdate(); }
   else if(a==='pickPdf'){ pickDecisionPdf(); }
   else if(a==='saveDecision'){ saveDecisionPatient(); }
