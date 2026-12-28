@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 97;
+const APP_VERSION = 98;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -122,6 +122,14 @@ function syncGov(oldNid, nid, g, name){
     return;
   }
   e.nid = nid; e.name = name; e.g = val;
+}
+function syncPatientEverywhere(nid, oldNid, name){
+  const ids = [String(nid)];
+  if(oldNid) ids.push(String(oldNid));
+  const hit = x => ids.indexOf(String(x.nid)) >= 0;
+  (S.renew || []).forEach(r => { if(hit(r)){ r.nid = nid; if(name) r.name = name; } });
+  (S.archive || []).forEach(a => { if(hit(a)){ a.nid = nid; if(name) a.name = name; } });
+  (S.gov || []).forEach(g => { if(hit(g)){ g.nid = nid; if(name) g.name = name; } });
 }
 function activePatients(){ return S.patients.filter(p => !p.exitReason); }
 function activeInMonth(y, m){
@@ -589,6 +597,7 @@ function savePatient(id){
     S.patients.push(obj);
   }
   syncGov(oldNid, nid, gv, name);
+  syncPatientEverywhere(nid, oldNid, name);
   save(); closeModal(); render();
 }
 
@@ -1734,8 +1743,8 @@ function viewMore(){
   const items = [
     ['ks','🧾','كشف حساب','بيان جلسات لمريض واحد من فترة لفترة'],
     ['gov','🏛️','كشف الجهات', S.gov.length+' حالة'],
-    ['renew','🔁','التجديد', S.renew.length+' حالة'],
-    ['archive','🗄️','الأرشيف', S.archive.length+' حالة'],
+        ['renew','🔁','التجديد', (function(){ const r=liveRenewRows(); const p=r.filter(x=>!x.renewed).length; return r.length+' حالة — محتاج تجديد: '+p; })()],
+        ['archive','🗄️','الأرشيف', archiveLive().length+' حالة'],
     ['expiring','⏰','قرارات منتهية وقرب تنتهي', expiringRows().length+' حالة محتاجة متابعة'],
     ['search','🔎','بحث شامل',''],
     ['dash','📊','لوحة المتابعة',''],
@@ -1765,17 +1774,26 @@ function viewGov(){
   return '<h2>كشف الجهات</h2><div class="sub">'+S.gov.length+' حالة</div>'+
     '<div class="card">'+bars+'</div>'+rows;
 }
+function archiveBackInPatients(a){
+  const p = S.patients.find(x => String(x.nid) === String(a.nid));
+  return !!(p && !p.exitReason);
+}
+function archiveLive(){
+  return S.archive.filter(a => !archiveBackInPatients(a));
+}
 function viewArchive(){
+  const live = archiveLive();
+  const back = S.archive.length - live.length;
   const reasons = {};
-  S.archive.forEach(a => { const r = a.reason || 'غير محدد'; reasons[r] = (reasons[r]||0)+1; });
+  live.forEach(a => { const r = a.reason || 'غير محدد'; reasons[r] = (reasons[r]||0)+1; });
   const chips = Object.entries(reasons).map(([r,n]) =>
     '<button class="btn '+(ui.afilter===r?'':'ghost')+' sm" data-act="afilter" data-f="'+esc(r)+'">'+esc(r)+' '+n+'</button>').join('');
-  let list = S.archive;
+  let list = live;
   if(ui.afilter!=='all') list = list.filter(a => (a.reason||'غير محدد') === ui.afilter);
   const rows = list.map(a => '<div class="rowline" data-act="archiveEdit" data-i="'+S.archive.indexOf(a)+'"><div style="min-width:0"><div class="nm">'+esc(a.name)+'</div>'+
     '<div class="meta">'+esc(a.nid)+(a.death?(' · '+fmt(a.death)):'')+(a.notes?(' · '+esc(a.notes)):'')+'</div></div>'+
     '<div class="side"><span class="pill p-exit">'+esc(a.reason||'غير محدد')+'</span></div></div>').join('');
-  return '<h2>الأرشيف</h2><div class="sub">'+S.archive.length+' حالة خرجت من الملف الأصلي</div>'+
+  return '<h2>الأرشيف</h2><div class="sub">'+live.length+' حالة خرجت من الملف الأصلي'+(back?(' · <b>'+back+'</b> رجعوا لمرضى حالين ومش محسوبين هنا'):'')+'</div>'+
     '<div class="btns" style="margin-bottom:10px">'+
       '<button class="btn '+(ui.afilter==='all'?'':'ghost')+' sm" data-act="afilter" data-f="all">الكل</button>'+chips+
     '</div>'+(rows || '<div class="empty">مفيش حالات</div>');
@@ -1844,16 +1862,36 @@ function delArchive(i){
   S.archive.splice(i, 1);
   save(); closeModal(); render();
 }
+function liveRenewRows(){
+  return (S.renew || []).map(r => {
+    const p = S.patients.find(x => String(x.nid) === String(r.nid)) || null;
+    const renewed = !!(p && p.end && (!r.end || p.end > r.end));
+    return {
+      name: p ? p.name : r.name,
+      nid: r.nid,
+      oldDec: r.dec || '', oldEnd: r.end || '',
+      dec: p ? (p.dec || r.dec || '') : (r.dec || ''),
+      end: p ? (p.end || r.end || '') : (r.end || ''),
+      st: p ? (p.exitReason ? 'خارج' : statusOf(p).label) : 'مش في مرضى حالين',
+      renewed: renewed,
+      inPatients: !!p
+    };
+  }).sort((a,b) => {
+    if(a.renewed !== b.renewed) return a.renewed ? 1 : -1;
+    return String(a.end || '').localeCompare(String(b.end || ''));
+  });
+}
 function viewRenew(){
-  const rows = S.renew.map(r => {
-    const p = S.patients.find(x => x.nid === r.nid);
-    const newDec = p ? p.dec : '';
-    const newEnd = p ? p.end : '';
-    return '<div class="rowline"><div style="min-width:0"><div class="nm">'+esc(r.name)+'</div>'+
-      '<div class="meta">'+esc(r.nid)+' · قرار '+esc(r.dec||'—')+' → '+(newDec?esc(newDec):'—')+' · '+(newEnd?fmt(newEnd):'—')+'</div></div>'+
-      '<div class="side"><span class="pill '+(newDec&&newDec!==r.dec?'p-saleem':'p-none')+'">'+(newDec&&newDec!==r.dec?'اتجدد ✓':'راجع الرقم')+'</span></div></div>';
-  }).join('');
-  return '<h2>التجديد</h2><div class="sub">'+S.renew.length+' حالة في ملف التجديد</div>'+(rows||'<div class="empty">مفيش حالات</div>');
+  const rows = liveRenewRows();
+  const pending = rows.filter(r => !r.renewed).length;
+  const body = rows.map(r =>
+    '<div class="rowline"><div style="min-width:0"><div class="nm">'+esc(r.name)+'</div>'+
+      '<div class="meta">'+esc(r.nid)+' · قرار '+esc(r.oldDec||'—')+(r.renewed && r.dec && r.dec !== r.oldDec ? (' → '+esc(r.dec)) : '')+'</div>'+
+      '<div class="meta">انتهاء القرار: '+(r.oldEnd?fmt(r.oldEnd):'—')+(r.renewed && r.end && r.end !== r.oldEnd ? (' → <b>'+fmt(r.end)+'</b>') : '')+' · '+esc(r.st)+'</div></div>'+
+      '<div class="side"><span class="pill '+(r.renewed?'p-saleem':'p-exp')+'">'+(r.renewed?'اتجدد ✓':'محتاج تجديد')+'</span></div></div>').join('');
+  return '<h2>التجديد</h2>'+
+    '<div class="sub">'+rows.length+' حالة في ملف التجديد — محتاج تجديد: <b>'+pending+'</b> · اتجدد: <b>'+(rows.length-pending)+'</b> · البيانات بتتحدّث من تاب «مرضى حالين» فورًا</div>'+
+    (body || '<div class="empty">مفيش حالات</div>');
 }
 function viewSearch(){
   const q = ui.sq.trim();
@@ -2296,11 +2334,10 @@ function buildFullWorkbook(){
   ws3['!cols'] = [5,30,17,14,12,12,12,13].map(w => ({wch:w}));
   XLSX.utils.book_append_sheet(wb, ws3, 'القرارات');
 
-  const a4 = [['م','الاسم','الرقم القومي','الحالة','بداية القرار','انتهاء القرار','رقم القرار القديم','رقم القرار الجديد','انتهاء القرار الجديد'].map(scell)];
-  S.renew.forEach((r0,i) => {
-    const p = S.patients.find(x => x.nid === r0.nid);
-    a4.push([i+1, scell(r0.name), scell(r0.nid), scell(r0.st||''), r0.start||'', r0.end||'',
-      scell(r0.dec||''), scell(p?p.dec:''), p && p.end ? p.end : '']);
+  const a4 = [['م','الاسم','الرقم القومي','الحالة','انتهاء القرار القديم','رقم القرار القديم','رقم القرار الحالي','انتهاء القرار الحالي','اتجدد؟'].map(scell)];
+  liveRenewRows().forEach((r0,i) => {
+    a4.push([i+1, scell(r0.name), scell(r0.nid), scell(r0.st||''), r0.oldEnd || '',
+      scell(r0.oldDec||''), scell(r0.dec||''), r0.end || '', scell(r0.renewed ? 'اتجدد ✓' : 'محتاج تجديد')]);
   });
   const ws4 = XLSX.utils.aoa_to_sheet(a4);
   ws4['!cols'] = [5,30,17,12,12,12,15,15,15].map(w => ({wch:w}));
