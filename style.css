@@ -108,13 +108,13 @@ body.preview-print .phead{display:flex;justify-content:space-between;border-bott
 body.preview-print .phead div{font-size:11px;font-weight:700;color:#12343F}
 body.preview-print .ptitle{text-align:center;font-size:14px;font-weight:800;margin:4px 0 8px}
 
-/* توقيعات أسفل كل صفحة */
+/* توقيعات أسفل الصفحة الأخيرة بس */
 .pfoot{display:flex;justify-content:space-between;align-items:flex-end;margin-top:14px;gap:20px}
 .pfoot .pf-item{flex:1;text-align:center;max-width:36%}
 .pfoot .pf-lbl{font-size:11.5px;font-weight:800;color:#12343F}
 .pfoot .pf-line{border-bottom:1px dotted #12343F;height:16px;margin-top:2px}
 @media print{
-  .pfoot{position:fixed;bottom:2mm;left:0;right:0;margin:0}
+  .pfoot{break-inside:avoid;page-break-inside:avoid;margin-top:10px}
 }
 
 /* خلايا أوسع عشان الكتابة بالإيد في الطباعة */

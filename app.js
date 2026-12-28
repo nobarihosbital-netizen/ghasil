@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 25;
+const APP_VERSION = 26;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -607,7 +607,7 @@ async function exportMonthlyPdf(mode){
   const pw = 297, ph = 210, m = 4;
   const imgW = pw - m*2;
   try{
-    // توقيعات مرة واحدة، وتترسم تحت كل صفحة
+    // توقيعات مرة واحدة، وتترسم تحت آخر صفحة بس
     let signsCv = null, footHmm = 0;
     if(parts.signs){
       const sBox = document.createElement('div');
@@ -618,9 +618,10 @@ async function exportMonthlyPdf(mode){
       sBox.remove();
       footHmm = Math.min(16, signsCv.height * imgW / signsCv.width);
     }
-    const maxH = ph - m*2 - footHmm - 2;
+    const maxHLast = ph - m*2 - footHmm - 2, maxHFull = ph - m*2;
     for(let pi=0; pi<chunks.length; pi++){
       const isLast = (pi === chunks.length - 1);
+      const maxH = isLast ? maxHLast : maxHFull;
       el.innerHTML = (parts.head || '') +
         '<table class="tbl tall">'+(parts.cols || '')+'<thead>'+(parts.th || '')+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
         (isLast ? '<tfoot>'+(parts.foot || '')+'</tfoot>' : '')+'</table>';
@@ -631,7 +632,11 @@ async function exportMonthlyPdf(mode){
       const x = m + (imgW - imgW2)/2;
       if(pi) pdf.addPage();
       pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', x, m, imgW2, imgH);
-      if(signsCv) pdf.addImage(signsCv.toDataURL('image/jpeg', 0.92), 'JPEG', m, ph - m - footHmm, imgW, footHmm);
+      if(isLast && signsCv){
+        let sy = m + imgH + 3;                       // تحت المربع على طول في آخر صفحة
+        if(sy + footHmm > ph - m) sy = ph - m - footHmm;
+        pdf.addImage(signsCv.toDataURL('image/jpeg', 0.92), 'JPEG', m, sy, imgW, footHmm);
+      }
     }
   }catch(e){
     el.setAttribute('style', prev);
