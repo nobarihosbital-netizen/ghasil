@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 51;
+const APP_VERSION = 52;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -127,6 +127,33 @@ function currentPatients(){
 function monthPatients(y, m){ return currentPatients(); }
 function sessKey(nid, y, m){ return nid+'|'+y+'|'+m; }
 function sessionsOf(nid, y, m){ return S.sessions[sessKey(nid,y,m)] || []; }
+function sessionMonths(nid){
+  const fromArr = {}, fromFile = {};
+  const pre = String(nid) + '|';
+  Object.keys(S.sessions || {}).forEach(k => {
+    if(k.indexOf(pre) !== 0) return;
+    const p2 = k.split('|');
+    const key = p2[1] + '-' + pad(+p2[2]);
+    fromArr[key] = (fromArr[key] || 0) + (S.sessions[k] || []).length;
+  });
+  const o = (S.msess || {})[nid] || {};
+  Object.keys(o).forEach(k => { fromFile[k] = (+o[k] || 0); });
+  const keys = Array.from(new Set(Object.keys(fromArr).concat(Object.keys(fromFile))));
+  return keys.map(k => {
+    const p2 = k.split('-');
+    const c = (fromArr[k] != null && fromArr[k] > 0) ? fromArr[k] : (fromFile[k] || 0);
+    return { y: +p2[0], m: +p2[1], c: c };
+  }).filter(x => x.c > 0).sort((a2, b2) => (b2.y * 12 + b2.m) - (a2.y * 12 + a2.m));
+}
+function monthsLine(nid){
+  const sm = sessionMonths(nid);
+  if(!sm.length) return '';
+  const tot = sm.reduce((x, v) => x + v.c, 0);
+  const shown = sm.slice(0, 6).map(x => MONTHS[x.m - 1] + ' ' + x.y + ' (' + x.c + ')').join(' · ');
+  const more = sm.length > 6 ? (' · +' + (sm.length - 6) + ' شهر قبل كده') : '';
+  return '<div class="meta" style="font-size:11.5px;line-height:1.55;color:#4E6068">' +
+    'الجلسات المسجلة: <b>' + tot + '</b> — ' + shown + more + '</div>';
+}
 function totalSessions(nid){
   let n = 0;
   const pre = String(nid) + '|';
@@ -261,7 +288,7 @@ function viewPatients(){
     return '<div class="rowline" data-act="edit" data-id="'+p.id+'">'+
       '<div style="min-width:0"><div class="nm">'+esc(p.name)+'</div>'+
       '<div class="meta">'+esc(p.nid)+' · '+esc(p.user||'بدون يوزر')+' · '+(p.end?('ينتهي '+fmt(p.end)):'بدون تاريخ')+'</div>'+
-      '<div class="meta">الجلسات المسجلة: <b>'+totalSessions(p.nid)+'</b></div>'+
+      monthsLine(p.nid)+
       (p.notes?'<div class="meta" style="color:#2E7D32">'+esc(p.notes)+'</div>':'')+'</div>'+
       '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
   }).join('');
@@ -273,6 +300,37 @@ function viewPatients(){
   '</div>'+
   (rows || '<div class="empty">مفيش مرضى</div>')+
   '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>';
+}
+function viewCurrent(){
+  const all = currentPatients();
+  const q = (ui.cq || '').trim();
+  let list = all;
+  if(q) list = list.filter(p => (p.name||'').includes(q) || (p.nid||'').includes(q) || (p.user||'').includes(q));
+  const rows = list.slice(0, 300).map(p => {
+    const st = statusOf(p);
+    return '<div class="rowline" data-act="edit" data-id="'+p.id+'">'+
+      '<div style="min-width:0"><div class="nm">'+esc(p.name)+'</div>'+
+      '<div class="meta">'+esc(p.nid)+' · '+esc(p.user||'بدون يوزر')+' · '+(p.end?('ينتهي '+fmt(p.end)):'بدون تاريخ')+'</div>'+
+      monthsLine(p.nid)+
+      (p.notes?'<div class="meta" style="color:#2E7D32">'+esc(p.notes)+'</div>':'')+'</div>'+
+      '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
+  }).join('');
+  const at = S.settings.curAt ? ('آخر رفع: '+fmt(S.settings.curAt)) : 'لسه ما اترفعش ملف';
+  const empty = S.settings.curAt ? 'مفيش مرضى حالين في الملف اللي اترفع' : 'ارفع ملف المرضى اللي بيغسلوا (إكسل) عشان التاب يبان';
+  return ''+
+  '<div class="card" style="padding:12px;margin-bottom:10px;background:#EAF6F3;border:1px solid #CBE7E0">'+
+    '<div style="font-size:14px;font-weight:800;color:#12343F">عدد المرضى الحاليين: <span style="font-size:18px;color:#2E9E8F">'+all.length+'</span></div>'+
+    '<div class="sub" style="margin:4px 0 0">اللي في ملف المرضى اللي بيغسلوا — '+esc(at)+'</div>'+
+  '</div>'+
+  '<div class="btns" style="margin-bottom:10px">'+
+    '<button class="btn teal sm" data-act="new">+ مريض جديد</button>'+
+    '<label class="btn ghost sm filelabel">📥 رفع ملف المرضى الحاليين (إكسل)'+
+      '<input type="file" class="fileinput" data-mode="cur" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
+    '</label>'+
+  '</div>'+
+  (all.length ? '<div class="searchbar"><input type="text" id="cq" placeholder="ابحث بالاسم أو الرقم القومي أو اليوزر" value="'+esc(ui.cq)+'"></div>' : '')+
+  (rows || '<div class="empty">'+esc(empty)+'</div>')+
+  (list.length ? '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>' : '');
 }
 function kpi(l, n, cls){ return '<div class="kpi '+cls+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>'; }
 function chip(id, label, cur){ return '<button class="btn '+(cur===id?'':'ghost')+' sm" data-act="pfilter" data-f="'+id+'">'+label+'</button>'; }
