@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 19;
+const APP_VERSION = 20;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -280,9 +280,7 @@ function viewMonthly(){
     '<div class="btns" style="margin-top:10px">'+
       '<button class="btn teal sm" data-act="exportPdf">حفظ PDF (A4 أفقي)</button>'+
       '<button class="btn sm" data-act="exportStatement">كشف حساب تجهيز</button>'+
-      '<button class="btn ghost sm" data-act="importStmt">رفع بيان PDF</button>'+
       '<button class="btn ghost sm" data-act="importStmtXls">رفع بيان إكسل</button>'+
-      '<button class="btn ghost sm" data-act="printMonthly">طباعة</button>'+
       '<button class="btn ghost sm" data-act="exportExcel">تصدير إكسل</button>'+
     '</div>'+
   '</div>'+
