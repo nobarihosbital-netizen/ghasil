@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 63;
+const APP_VERSION = 66;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -1139,58 +1139,116 @@ function allSessionsRows(){
   });
   return out;
 }
+function matrixMonths(){
+  let y0 = 2010, y1 = new Date().getFullYear() + 1;
+  Object.keys(S.sessions || {}).forEach(k => {
+    const y = +String(k).split('|')[1];
+    if(y){ if(y < y0) y0 = y; if(y > y1) y1 = y; }
+  });
+  Object.keys(S.msess || {}).forEach(nid => {
+    Object.keys(S.msess[nid] || {}).forEach(k => {
+      const y = +String(k).slice(0, 4);
+      if(y){ if(y < y0) y0 = y; if(y > y1) y1 = y; }
+    });
+  });
+  const out = [];
+  for(let y=y0; y<=y1; y++) for(let m=1; m<=12; m++) out.push({ y:y, m:m });
+  return out;
+}
 function addSessionsAndSearchSheets(wb){
-  const rows = allSessionsRows();
-  if(!rows.length) return false;
+  const months = matrixMonths();
+  const pts = [];
+  const seen = {};
+  sortByGov(S.patients.slice()).forEach(p => {
+    const k = String(p.nid);
+    if(seen[k]) return;
+    seen[k] = 1; pts.push(p);
+  });
+  if(!pts.length || !months.length) return false;
   const h2 = S.settings.header2 || 'مستشفى النوبارية المركزي';
 
-  /* ---------- شيت: بيان الجلسات الكامل ---------- */
-  const head1 = ['م','الاسم','الرقم القومي','الجهة','الشهر','السنة','التاريخ']
-    .concat(Array.from({length:15},(_,i)=>String(i+1))).concat(['الإجمالي']);
-  const aoa1 = [head1.map(scell)];
-  rows.forEach((r,i) => {
-    aoa1.push([i+1, scell(r.name), scell(r.nid), scell(r.gov), scell(MONTHS[r.m-1]), r.y, xlSerial(r.y, r.m, 1)]
-      .concat(Array.from({length:15},(_,k)=> r.days[k] || ''))
-      .concat([r.count]));
+  /* ---------- شيت ١: بيان الجلسات (اسم واحد لكل مريض + عمود لكل شهر) ---------- */
+  const nCols = 4 + months.length;
+  const aoa1 = [];
+  aoa1.push([scell(h2 + ' — بيان الجلسات (عدد الجلسات لكل شهر)')]);
+  const yearRow = [scell(''), scell(''), scell(''), scell('')];
+  months.forEach((x,i) => { yearRow.push(i === 0 || months[i-1].y !== x.y ? scell(String(x.y)) : scell('')); });
+  aoa1.push(yearRow);
+  const head1 = ['م','الرقم القومي','الاسم','الجهة'].map(scell);
+  months.forEach(x => head1.push({ t:'n', v: xlSerial(x.y, x.m, 1), z:'mmm-yy' }));
+  aoa1.push(head1);
+  pts.forEach((p,i) => {
+    const row = [i+1, scell(p.nid), scell(p.name), scell(govOfPatient(p).label)];
+    months.forEach(x => row.push(monthCount(p.nid, x.y, x.m) || ''));
+    aoa1.push(row);
   });
   const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
-  for(let i=2; i<=aoa1.length; i++){ const c = ws1['G'+i]; if(c) c.z = 'dd/mm/yyyy'; }
-  ws1['!cols'] = [5,30,17,14,10,8,12].concat(Array(15).fill(4)).concat([9]).map(w => ({ wch:w }));
-  ws1['!autofilter'] = { ref: 'A1:W'+aoa1.length };
+  ws1['!cols'] = [5,17,32,14].concat(Array(months.length).fill(6)).map(w => ({ wch:w }));
+  const merges1 = [{ s:{r:0,c:0}, e:{r:0,c:nCols-1} }];
+  let st = 0;
+  for(let i=0; i<=months.length; i++){
+    if(i === months.length || months[i].y !== months[st].y){
+      if(i - st > 1) merges1.push({ s:{r:1,c:4+st}, e:{r:1,c:4+i-1} });
+      st = i;
+    }
+  }
+  ws1['!merges'] = merges1;
+  ws1['!autofilter'] = { ref: 'A3:' + ks3col(nCols) + aoa1.length };
   XLSX.utils.book_append_sheet(wb, ws1, 'بيان الجلسات');
 
-  /* ---------- شيت: كشف حساب (بحث بالرقم القومي والفترة) ---------- */
-  const seen = {}, months = [];
-  rows.forEach(r => { const k = r.y*12 + r.m; if(!seen[k]){ seen[k] = 1; months.push({ y:r.y, m:r.m }); } });
-  months.sort((a,b)=>(a.y*12+a.m)-(b.y*12+b.m));
-  const f0 = months[0] || { y:2026, m:1 }, l0 = months[months.length-1] || { y:2026, m:12 };
+  /* ---------- شيت ٢: كشف حساب — تكتب الرقم القومي فيظهر شهوره الفعلية بس ---------- */
   const SH = "'بيان الجلسات'!";
+  const first = months[0], lastM = months[months.length-1];
   const aoa2 = [];
-  aoa2.push([scell(h2)]);
-  aoa2.push([scell('كشف حساب جلسات الغسيل الكلوي — اكتب الرقم القومي والفترة، والنتيجة بتتحسب لوحدها')]);
+  aoa2.push([scell('مديريه الصحه بالبحيره'), '', '', scell('البحث'), scell('')]);
+  aoa2.push([scell('الاداره الصحيه غرب النوباريه'), '', '', scell('من'), { t:'n', v: xlSerial(first.y, first.m, 1), z:'mmm-yy' }]);
+  aoa2.push([scell('مستشفي  غرب النوباريه المركزي'), '', '', scell('إلى'), { t:'n', v: xlSerial(lastM.y, lastM.m, 1), z:'mmm-yy' }]);
+  aoa2.push([scell('بيان بعدد الجلسات من واقع وحدة الغسيل الكلوي'), '', '', scell('الجهة'), { t:'s', f:'IF($A$6="","",IFERROR(INDEX('+SH+'$D:$D,MATCH(TEXT($A$6,"0"),'+SH+'$B:$B,0)),""))' }]);
+  aoa2.push([scell('الرقم القومي'), scell('الاسم'), '', scell('الجلسات في الفترة'), scell('')]);
+  aoa2.push([scell(''), { t:'s', f:'IF($A$6="","",IFERROR(INDEX('+SH+'$C:$C,MATCH(TEXT($A$6,"0"),'+SH+'$B:$B,0)),"مش موجود"))' }, '', scell('عدد الشهور'), scell('')]);
   aoa2.push([]);
-  aoa2.push([scell('الرقم القومي'), scell('')]);
-  aoa2.push([scell('من تاريخ'), { t:'n', v: xlSerial(f0.y, f0.m, 1), z:'dd/mm/yyyy' }]);
-  aoa2.push([scell('إلى تاريخ'), { t:'n', v: xlSerial(l0.y, l0.m, 1), z:'dd/mm/yyyy' }]);
+
+  const LIST0 = 14;                       // أول صف في جدول الشهور
+  const LISTN = months.length;
+  const LAST = LIST0 + LISTN - 1;
+  const helperRange = '$J$'+LIST0+':$J$'+LAST;
+  const cntRange = '$K$'+LIST0+':$K$'+LAST;
+
+  aoa2.push([scell('الجملــــــــــــــــة'), { t:'n', f:'IF($A$6="","",SUM('+cntRange+'))' }]);
+  aoa2.push([scell('المختص                      طبيب وحدةالغسيل الكلوي')]);
   aoa2.push([]);
-  const nidRef = 'TEXT($B$4,"0")';
-  const rng = SH+'$G:$G,">="&$B$5,'+SH+'$G:$G,"<="&$B$6';
-  aoa2.push([scell('الاسم'), { t:'s', f:'IF($B$4="","",IFERROR(INDEX('+SH+'$B:$B,MATCH('+nidRef+','+SH+'$C:$C,0)),"مش موجود"))' }]);
-  aoa2.push([scell('الجهة'), { t:'s', f:'IF($B$4="","",IFERROR(INDEX('+SH+'$D:$D,MATCH('+nidRef+','+SH+'$C:$C,0)),""))' }]);
-  aoa2.push([scell('عدد الجلسات في الفترة'), { t:'n', f:'IF($B$4="","",SUMIFS('+SH+'$W:$W,'+SH+'$C:$C,'+nidRef+','+rng+'))' }]);
-  aoa2.push([scell('عدد الشهور اللي فيها جلسات'), { t:'n', f:'IF($B$4="","",COUNTIFS('+SH+'$C:$C,'+nidRef+','+SH+'$W:$W,">0",'+rng+'))' }]);
+  aoa2.push([scell('يعتمد مدير المستشفي')]);
   aoa2.push([]);
-  aoa2.push([scell('م'), scell('الشهر'), scell('السنة'), scell('عدد الجلسات')]);
-  const firstDataRow = aoa2.length + 1;
-  months.forEach((x, i) => {
-    const rn = firstDataRow + i;
-    aoa2.push([i+1, scell(MONTHS[x.m-1]), x.y, { t:'n', f:'IF($B$4="","",SUMIFS('+SH+'$W:$W,'+SH+'$C:$C,'+nidRef+','+SH+'$E:$E,$B'+rn+','+SH+'$F:$F,$C'+rn+','+rng+'))' }]);
-  });
-  const lastDataRow = firstDataRow + months.length - 1;
-  aoa2.push([scell('الإجمالي'), scell(''), scell(''), { t:'n', f:'IF($B$4="","",SUM(D'+firstDataRow+':D'+lastDataRow+'))' }]);
+  aoa2.push([scell('الشهور'), scell('عدد الجلسات شهري')]);
+
+  // صفوف الجدول: تظهر بس الشهور اللي فيها جلسات
+  for(let i=0; i<LISTN; i++){
+    const rn = LIST0 + i;
+    const k = 'ROW()-'+(LIST0-1);
+    const row = [
+      { t:'n', f:'IFERROR(INDEX('+helperRange+',SMALL(IF('+cntRange+'>0,ROW('+cntRange+')-ROW($J$'+LIST0+')+1),'+k+')),"")', F:'A'+rn },
+      { t:'n', f:'IF($A'+rn+'="","",INDEX('+cntRange+',MATCH($A'+rn+','+helperRange+',0)))' }
+    ];
+    while(row.length < 9) row.push('');
+    row.push({ t:'n', v: xlSerial(months[i].y, months[i].m, 1), z:'mmm-yy' });            // J: الشهر (مساعد)
+    row.push({ t:'n', f:'IF($A$6="",0,IF(OR($J'+rn+'<$E$2,$J'+rn+'>$E$3),0,SUMIFS('+SH+'$'+ks3col(5+i)+':$'+ks3col(5+i)+','+SH+'$B:$B,TEXT($A$6,"0"))))' });  // K: العدد (مساعد)
+    aoa2.push(row);
+  }
+  // خلايا البحث
+  aoa2[4][4] = { t:'n', f:'IF($A$6="","",SUM('+cntRange+'))' };
+  aoa2[5][4] = { t:'n', f:'IF($A$6="","",COUNTIF('+cntRange+',">0"))' };
+
   const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
-  ws2['!cols'] = [22, 14, 10, 14].map(w => ({ wch:w }));
-  ws2['!merges'] = [{ s:{r:0,c:0}, e:{r:0,c:3} }, { s:{r:1,c:0}, e:{r:1,c:3} }];
+  for(let i=0; i<LISTN; i++){ const c = ws2['A'+(LIST0+i)]; if(c) c.z = 'mmm-yy'; }
+  ws2['!cols'] = [34, 20, 10, 22, 18, 12, 12, 12, 12, 10, 10].map(w => ({ wch:w }));
+  ws2['!cols'][9] = { wch: 10, hidden: true };    // J مساعد
+  ws2['!cols'][10] = { wch: 10, hidden: true };   // K مساعد
+  ws2['!merges'] = [
+    { s:{r:0,c:0}, e:{r:0,c:2} }, { s:{r:1,c:0}, e:{r:1,c:2} },
+    { s:{r:2,c:0}, e:{r:2,c:2} }, { s:{r:3,c:0}, e:{r:3,c:2} },
+    { s:{r:4,c:1}, e:{r:4,c:2} }, { s:{r:5,c:1}, e:{r:5,c:2} },
+    { s:{r:0,c:3}, e:{r:0,c:4} }
+  ];
   XLSX.utils.book_append_sheet(wb, ws2, 'كشف حساب');
   return true;
 }
