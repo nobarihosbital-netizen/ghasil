@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -74,6 +74,18 @@ function statusOf(p){
 }
 function daysLeft(p){ if(!p.end) return null; return Math.round((new Date(p.end) - new Date(todayISO())) / 86400000); }
 function govOf(nid){ const g = S.gov.find(x => x.nid === nid); return g ? g.g : ''; }
+function govNames(){ return Array.from(new Set(S.gov.map(g => (g.g||'').trim()).filter(Boolean))).sort(); }
+function syncGov(oldNid, nid, g, name){
+  const val = (g||'').trim();
+  let e = oldNid ? S.gov.find(x => x.nid === oldNid) : null;
+  if(!e) e = S.gov.find(x => x.nid === nid);
+  if(!e){
+    if(!val) return;
+    S.gov.push({ nid:nid, name:name, g:val });
+    return;
+  }
+  e.nid = nid; e.name = name; e.g = val;
+}
 function activePatients(){ return S.patients.filter(p => !p.exitReason); }
 function activeInMonth(y, m){
   const first = isoOf(y, m, 1), last = isoOf(y, m, lastDay(y, m));
@@ -247,6 +259,9 @@ function patientForm(id){
       '<div><label>باسورد</label><input type="text" id="f_pwd" value="'+esc(p.pwd)+'"></div>'+
     '</div>'+
     '<label>رقم موبايل اليوزر</label><input type="text" id="f_mobile" inputmode="tel" value="'+esc(p.mobile)+'">'+
+    '<label>الجهة</label><input type="text" id="f_gov" list="govlist" placeholder="نفقه دولة / تأمين / ..." value="'+esc(id ? govOf(p.nid) : '')+'">'+
+    '<datalist id="govlist">'+govNames().map(g => '<option value="'+esc(g)+'">').join('')+'</datalist>'+
+    '<input type="hidden" id="f_oldnid" value="'+esc(id ? p.nid : '')+'">'+
     '<div class="hr"></div>'+
     '<div class="grid2">'+
       '<div><label>تاريخ الخروج</label><input type="date" id="f_xdate" value="'+esc(p.exitDate||'')+'"></div>'+
@@ -274,6 +289,7 @@ function savePatient(id){
     user:g('f_user'), pwd:g('f_pwd'), mobile:g('f_mobile'),
     exitDate:g('f_xdate'), exitReason:g('f_xreason')
   };
+  const gv = g('f_gov'), oldNid = g('f_oldnid');
   if(obj.exitReason && !obj.exitDate) obj.exitDate = todayISO();
   if(!obj.exitReason){ obj.exitDate = ''; }
   if(id){
@@ -281,6 +297,7 @@ function savePatient(id){
   } else {
     obj.id = nextId(); S.patients.push(obj);
   }
+  syncGov(oldNid, nid, gv, name);
   save(); closeModal(); render();
 }
 
@@ -514,6 +531,7 @@ function restoreArchive(i){
   if(!confirm('هيترجع «'+f.name+'» لأسماء المرضى ويتشال من الأرشيف. تكمل؟')) return;
   S.patients.push({ id: nextId(), nid: f.nid, name: f.name, start: f.start || '', end: f.end || '',
     dec: f.dec || '', user:'', pwd:'', mobile:'', exitDate:'', exitReason:'', notes: f.notes || '' });
+  if(govOf(f.nid)) syncGov(f.nid, f.nid, govOf(f.nid), f.name);
   S.archive.splice(i, 1);
   save(); closeModal(); render(); showToast('رجع لأسماء المرضى');
 }
