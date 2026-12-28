@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 96;
+const APP_VERSION = 97;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -488,7 +488,6 @@ function viewPatients(){
   }).join('');
   return ''+
   '<div class="btns" style="margin-bottom:10px">'+
-    '<button class="btn teal sm" data-act="go" data-r="expiring">⏰ قرارات منتهية وقرب تنتهي</button>'+
     '<label class="btn ghost sm filelabel">📥 رفع ملف الجلسات'+
       '<input type="file" class="fileinput" data-mode="sess" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
     '</label>'+
@@ -517,12 +516,11 @@ function viewCurrent(){
     '<div style="font-size:14px;font-weight:800;color:#12343F">عدد المرضى الحاليين: <span style="font-size:18px;color:#2E9E8F">'+all.length+'</span></div>'+
     '<div class="sub" style="margin:4px 0 0">اللي في ملف المرضى اللي بيغسلوا — '+esc(at)+'</div>'+
   '</div>'+
-  '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">'+
-    '<button class="btn teal sm" data-act="new" style="flex:1 1 30%;white-space:nowrap;padding:9px 6px">+ مريض جديد</button>'+
-    '<label class="btn ghost sm filelabel" style="flex:1 1 30%;white-space:nowrap;padding:9px 6px">📥 رفع الملف'+
+  '<div class="btns" style="margin-bottom:10px">'+
+    '<button class="btn teal sm" data-act="new">+ مريض جديد</button>'+
+    '<label class="btn ghost sm filelabel">📥 رفع ملف المرضى الحاليين (إكسل)'+
       '<input type="file" class="fileinput" data-mode="cur" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
     '</label>'+
-    '<button class="btn ghost sm" data-act="go" data-r="expiring" style="flex:1 1 30%;white-space:nowrap;padding:9px 6px">⏰ قرارات منتهية</button>'+
   '</div>'+
   (all.length ? '<div class="searchbar"><input type="text" id="cq" placeholder="ابحث بالاسم أو الرقم القومي أو اليوزر" value="'+esc(ui.cq)+'"></div>' : '')+
   (rows || '<div class="empty">'+esc(empty)+'</div>')+
