@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 99;
+const APP_VERSION = 100;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -209,7 +209,7 @@ function monthCount(nid, y, m){
   const d = sessionsOf(nid, y, m).length;
   return d || monthlyFromFile(nid, y, m);
 }
-function fileMonthList(y, m){ return S.patients.filter(p => monthlyFromFile(p.nid, y, m) > 0); }
+function fileMonthList(y, m){ return S.patients.filter(p => monthCount(p.nid, y, m) > 0); }
 function statement(nid, y, m){
   const days = sessionsOf(nid, y, m).slice().sort((a,b)=>a-b);
   if(!days.length) return '';
@@ -760,7 +760,7 @@ function ksMonths(){
 function ksTotal(){
   const ms = ksMonths();
   let total = 0, monthsWith = 0;
-  ms.forEach(mo => { const n = monthlyFromFile(ui.ksNid, mo.y, mo.m); total += n; if(n > 0) monthsWith++; });
+  ms.forEach(mo => { const n = monthCount(ui.ksNid, mo.y, mo.m); total += n; if(n > 0) monthsWith++; });
   return { total: total, monthsWith: monthsWith, months: ms.length };
 }
 function viewKS(){
@@ -899,7 +899,7 @@ function ks3PageHtml(rows, p, st, nMonths, pageIdx, pageCount){
 }
 function ks3Rows(){
   return ksMonths().map(mo => {
-    const n = monthlyFromFile(ui.ksNid, mo.y, mo.m);
+    const n = monthCount(ui.ksNid, mo.y, mo.m);
     return { label: MONTHS[mo.m-1] + ' ' + mo.y, n: n > 0 ? String(n) : '—' };
   });
 }
@@ -1465,7 +1465,7 @@ function addSessionsAndSearchSheets(wb){
   const kpGov  = govOfPatient(kp).label;
   let kpTotal = 0, kpWith = 0;
   const kpCounts = ksm.map(mo => {
-    const n = monthlyFromFile(kp.nid, mo.y, mo.m) || 0;
+    const n = monthCount(kp.nid, mo.y, mo.m) || 0;
     kpTotal += n; if(n > 0) kpWith++;
     return n;
   });
@@ -2925,7 +2925,7 @@ function exportMonthFileExcel(){
   const aoa = [[scell('بيان بعدد جلسات الغسيل الكلوي — ' + MONTHS[m-1] + ' ' + y)],
     ['م','الاسم','الرقم القومي','الجهة','عدد الجلسات'].map(scell)];
   let total = 0;
-  list.forEach((p,i) => { const n = monthlyFromFile(p.nid, y, m); total += n;
+  list.forEach((p,i) => { const n = monthCount(p.nid, y, m); total += n;
     aoa.push([i+1, scell(p.name), scell(p.nid), scell(govOf(p.nid)||''), n]); });
   aoa.push(['','','','الإجمالي', total]);
   const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -2948,7 +2948,7 @@ async function exportMonthFilePdf(){
   const widths = [6, 36, 22, 22, 14];
   const cols = '<colgroup>'+widths.map(w => '<col style="width:'+w+'%">').join('')+'</colgroup>';
   let total = 0;
-  const rowArr = list.map((p,i) => { const n = monthlyFromFile(p.nid, y, m); total += n;
+  const rowArr = list.map((p,i) => { const n = monthCount(p.nid, y, m); total += n;
     return '<tr><td>'+(i+1)+'</td><td style="text-align:right">'+esc(p.name)+'</td><td>'+esc(p.nid)+'</td>'+
       '<td style="text-align:right">'+esc(govOf(p.nid)||'—')+'</td><td><b>'+n+'</b></td></tr>'; });
   const foot = '<tr><td colspan="4"><b>الإجمالي: '+list.length+' حالة</b></td><td><b>'+total+'</b></td></tr>';
