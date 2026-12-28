@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 41;
+const APP_VERSION = 42;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -39,6 +39,16 @@ function phone(v){ let d = code(v); if(d.length===10 && d[0]==='1') d = '0'+d; r
 function blankState(){
   return { v:1, patients:[], archive:[], renew:[], gov:[], sessions:{}, msess:{}, settings:Object.assign({}, DEFAULT_SETTINGS) };
 }
+function splitGovName(raw){
+  const t = txt(raw);
+  const m = t.match(/\(\s*([^)]+?)\s*\)\s*$/);
+  if(!m) return { name:t, gov:'' };
+  const g0 = txt(m[1]);
+  if(!/نفق|دولة|تأمين|تامين|تعاقد|جيش|شرطة|بترول|صحة|جامعة|معاش/.test(g0)) return { name:t, gov:'' };
+  const gov = g0.replace(/^نفقه/, 'نفقة').replace(/^تامين/, 'تأمين');
+  const nm = txt(t.slice(0, m.index));
+  return { name: nm || t, gov: gov };
+}
 function load(){
   try{ const raw = localStorage.getItem(KEY); S = raw ? JSON.parse(raw) : blankState(); }
   catch(e){
@@ -51,6 +61,16 @@ function load(){
   if(S.settings.header1 === 'محاسب محمد سيد عبدالسلام 01111408856' || S.settings.header1 === 'محاسب 01111408856') S.settings.header1 = DEFAULT_SETTINGS.header1;
   if(!S.sessions) S.sessions = {};
   if(!S.msess) S.msess = {};
+  if(!Array.isArray(S.gov)) S.gov = [];
+  let cleaned = 0;
+  S.patients.forEach(p => {
+    const r = splitGovName(p.name || '');
+    if(!r.gov) return;
+    p.name = r.name;
+    if(!S.gov.find(g => g.nid === p.nid)) S.gov.push({ nid:p.nid, name:r.name, g:r.gov });
+    cleaned++;
+  });
+  if(cleaned) save();
   return S;
 }
 function save(){
@@ -96,6 +116,11 @@ function activeInMonth(y, m){
     if(p.end && p.end < first) return false;
     return true;
   });
+}
+
+/* المرضى اللي ليهم جلسات فعلاً في الشهر — دول بس اللي بيطلعوا في البيان */
+function monthPatients(y, m){
+  return activeInMonth(y, m).filter(p => sessionsOf(p.nid, y, m).length > 0);
 }
 function sessKey(nid, y, m){ return nid+'|'+y+'|'+m; }
 function sessionsOf(nid, y, m){ return S.sessions[sessKey(nid,y,m)] || []; }
@@ -364,8 +389,9 @@ function viewMonthly(){
       '<div><label>السنة</label><select id="mYear">'+yOpts.join('')+'</select></div>'+
     '</div>'+
     '<div style="display:flex;justify-content:space-between;margin-top:10px;font-size:12.5px;color:#5A6672">'+
-      '<span>عدد المرضى: <b>'+list.length+'</b></span><span>إجمالي الجلسات: <b>'+total+'</b></span>'+
+      '<span>عدد المرضى في البيان: <b>'+monthPatients(y, m).length+'</b></span><span>إجمالي الجلسات: <b>'+total+'</b></span>'+
     '</div>'+
+    (monthPatients(y, m).length ? '' : '<div style="margin-top:6px;font-size:12.5px;color:#B23B3B;font-weight:700">مفيش جلسات متسجّلة في الشهر ده — البيان فاضي، سجّل الأيام الأول.</div>')+
     (fstat.patients ? '<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:12.5px;color:#1F4E5F">'+
       '<span>من ملف الجلسات: <b>'+fstat.patients+'</b> حالة</span><span><b>'+fstat.sessions+'</b> جلسة</span></div>' : '')+
     '<div class="grid2" style="margin-top:10px;gap:8px">'+
@@ -1141,7 +1167,7 @@ document.addEventListener('change', e => {
 /* ---------- print ---------- */
 function buildPrint(mode){
   const uptoTotal = (mode === 'total');   // كشف حساب تجهيز: لحد عمود الإجمالي
-  const y = ui.mY, m = ui.mM, list = activeInMonth(y, m);
+  const y = ui.mY, m = ui.mM, list = monthPatients(y, m);
   const monthTxt = MONTHS[m-1] + ' ' + y;
   const title = uptoTotal ? ('كشف حساب تجهيز — عدد الجلسات الغسيل الكلوي شهري — ' + monthTxt)
                           : ('بيان عدد الجلسات الغسيل الكلوي شهري — ' + monthTxt);
@@ -1177,6 +1203,10 @@ function printMonthly(mode){ buildPrint(mode); window.print(); }
 
 async function exportMonthlyPdf(mode){
   const uptoTotal = (mode === 'total');
+  if(!monthPatients(ui.mY, ui.mM).length){
+    alert('مفيش حالات في ' + MONTHS[ui.mM-1] + ' ' + ui.mY + ' — مفيش جلسات متسجّلة، فمفيش بيان يتطبع.');
+    return;
+  }
   if(typeof html2canvas === 'undefined' || !window.jspdf){ printMonthly(mode); return; }
   showToast('بجهّز الـPDF…');
   buildPrint(mode);
@@ -1241,7 +1271,7 @@ async function exportMonthlyPdf(mode){
   // طبقة بيانات مخفية (نص أبيض صغير): تسمح برفع نفس الـPDF تاني والتطبيق يقرا الأيام ويكتب البيان لوحده
   try{
     const y0 = ui.mY, m0 = ui.mM;
-    const lines = activeInMonth(y0, m0).map(p => '#GS ' + p.nid + ' ' + (sessionsOf(p.nid, y0, m0).join(',') || '-'));
+    const lines = monthPatients(y0, m0).map(p => '#GS ' + p.nid + ' ' + (sessionsOf(p.nid, y0, m0).join(',') || '-'));
     pdf.setFontSize(1);
     pdf.setTextColor(255,255,255);
     const perPage = 88;
@@ -1749,18 +1779,19 @@ function applySessionsGrid(rows, shName){
     monthCols.forEach(mc => { const v = r[mc.i]; if(typeof v === 'number' && v > 0){ obj[mc.k] = v; cells++; } });
     msess[nid] = Object.assign({}, (S.msess || {})[nid] || {}, obj);   // الرفع الجديد يضاف على القديم
     const rawName = txt(r[2]) || '';
-    const mGov = rawName.match(/\(\s*([^)]+?)\s*\)\s*$/);
-    let govName = mGov ? mGov[1].replace(/\s+/g, ' ').trim() : '';
-    govName = govName.replace(/^نفقه/, 'نفقة').replace(/^تامين/, 'تأمين');
+    const sp = splitGovName(rawName);
+    const govName = sp.gov;
     const isGov = !!govName;
-    const clean = (mGov ? rawName.slice(0, mGov.index) : rawName).replace(/\s{2,}/g, ' ').trim();
+    const clean = sp.name;
     const ex = S.patients.find(p => p.nid === nid);
     if(!ex){
       S.patients.push({ id: nextId(), nid:nid, name: clean || rawName, start:'', end:'', dec:'', user:'', pwd:'', mobile:'', exitDate:'', exitReason:'', notes:'' });
       if(isGov) syncGov('', nid, govName, clean || rawName);
       added++;
-    } else if(isGov && !govOf(nid)){
-      syncGov('', nid, govName, ex.name);
+    } else {
+      const cur = splitGovName(ex.name || '');
+      if(cur.gov){ ex.name = cur.name; if(!govOf(nid)) syncGov('', nid, cur.gov, ex.name); }
+      if(isGov && !govOf(nid)) syncGov('', nid, govName, ex.name);
     }
   }
   S.msess = Object.assign({}, S.msess || {}, msess);
@@ -1791,7 +1822,8 @@ function monthFileFname(ext){
   return 'بيان جلسات ' + MONTHS[ui.mM-1] + ' ' + ui.mY + ' (من الملف).' + ext;
 }
 function exportMonthlyExcel(){
-  const y = ui.mY, m = ui.mM, list = activeInMonth(y, m);
+  const y = ui.mY, m = ui.mM, list = monthPatients(y, m);
+  if(!list.length){ alert('مفيش حالات في ' + MONTHS[m-1] + ' ' + y + ' — مفيش جلسات متسجّلة، فالبيان فاضي.'); return; }
   const monthTxt = MONTHS[m-1] + ' ' + y;
   const total = list.reduce((a,p) => a + sessionsOf(p.nid, y, m).length, 0);
   const NC = 23;
