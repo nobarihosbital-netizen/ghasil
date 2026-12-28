@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 12;
+const APP_VERSION = 14;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -256,7 +256,10 @@ function viewMonthly(){
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'+
         '<div style="min-width:0"><div style="font-weight:700;font-size:13.5px">'+esc(p.name)+'</div>'+
         '<div style="font-size:11px;color:#5A6672">'+esc(p.nid)+'</div></div>'+
-        '<div style="font-size:13px;font-weight:800;color:#1F4E5F;white-space:nowrap">'+days.length+' جلسة</div>'+
+        '<div style="display:flex;align-items:center;gap:6px;white-space:nowrap">'+
+          '<button class="btn ghost sm" data-act="quickDays" data-nid="'+esc(p.nid)+'">✎ الأيام</button>'+
+          '<div style="font-size:13px;font-weight:800;color:#1F4E5F">'+days.length+' جلسة</div>'+
+        '</div>'+
       '</div>'+
       '<div class="slots" style="margin-top:7px">'+cells.join('')+'</div>'+
       (days.length?'<div style="font-size:11px;color:#375623;background:#F1F8EF;border-radius:8px;padding:5px 7px;margin-top:6px">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</div>':'')+
@@ -277,6 +280,7 @@ function viewMonthly(){
     '<div class="btns" style="margin-top:10px">'+
       '<button class="btn teal sm" data-act="exportPdf">حفظ PDF (A4 أفقي)</button>'+
       '<button class="btn sm" data-act="exportStatement">كشف حساب تجهيز</button>'+
+      '<button class="btn ghost sm" data-act="importStmt">رفع بيان PDF</button>'+
       '<button class="btn ghost sm" data-act="printMonthly">طباعة</button>'+
       '<button class="btn ghost sm" data-act="exportExcel">تصدير إكسل</button>'+
     '</div>'+
@@ -296,6 +300,38 @@ function slotPick(nid, idx){
       '<button class="btn ghost" data-act="closeModal">إلغاء</button>'+
     '</div>'
   );
+}
+function normDigits(str){ return String(str||'').replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660)).replace(/[\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) - 0x06F0)); }
+function parseDaysInput(str, y, m){
+  const t = normDigits(str).replace(/[^\d]+/g, ' ').trim();
+  if(!t) return [];
+  const max = lastDay(y, m), out = [];
+  t.split(/\s+/).forEach(x => { const v = parseInt(x, 10); if(v >= 1 && v <= max && out.indexOf(v) < 0) out.push(v); });
+  return out.sort((a,b) => a-b).slice(0,15);
+}
+function quickDays(nid){
+  const y = ui.mY, m = ui.mM, days = sessionsOf(nid, y, m);
+  const p = S.patients.find(x => x.nid === nid) || {};
+  openModal(
+    '<h3>كتابة الأيام بسرعة</h3>'+
+    '<div class="sub">'+esc(p.name||'')+' — '+MONTHS[m-1]+' '+y+'</div>'+
+    '<label>أرقام أيام الشهر (بينهم فاصلة أو مسافة)</label>'+
+    '<input type="text" id="qd" inputmode="numeric" placeholder="1، 3، 5، 8" value="'+esc(days.join('، '))+'">'+
+    '<div class="sub" style="margin-top:6px">مثال: <b>1، 3، 5، 8</b> — الأرقام العربي أو الإنجليزي زي بعض. لو اليوم مش من الشهر هيتشال لوحده.</div>'+
+    '<div class="btns" style="margin-top:12px">'+
+      '<button class="btn teal" data-act="saveQuickDays" data-nid="'+esc(nid)+'">حفظ</button>'+
+      '<button class="btn ghost" data-act="closeModal">إلغاء</button>'+
+    '</div>'
+  );
+  setTimeout(() => { const el = $('#qd'); if(el){ el.focus(); el.select(); } }, 60);
+}
+function saveQuickDays(nid){
+  const y = ui.mY, m = ui.mM;
+  const raw = ($('#qd') || {}).value || '';
+  const days = parseDaysInput(raw, y, m);
+  S.sessions[sessKey(nid, y, m)] = days;
+  save(); closeModal(); render();
+  showToast(days.length ? ('اتحفظ ' + days.length + ' جلسة والبيان اتكتب') : 'اتمسحت أيام المريض');
 }
 function saveSlot(nid, idx){
   const v = parseInt(($('#s_day')||{}).value, 10);
@@ -476,11 +512,15 @@ document.addEventListener('click', e => {
   else if(a==='saveDecision'){ saveDecisionPatient(); }
   else if(a==='openPdf'){ openPatientPdf(+el.dataset.id); }
   else if(a==='slot'){ slotPick(el.dataset.nid, +el.dataset.i); }
+  else if(a==='quickDays'){ quickDays(el.dataset.nid); }
+  else if(a==='saveQuickDays'){ saveQuickDays(el.dataset.nid); }
   else if(a==='saveSlot'){ saveSlot(el.dataset.nid, +el.dataset.i); }
   else if(a==='clearSlot'){ clearSlot(el.dataset.nid, +el.dataset.i); }
   else if(a==='printMonthly'){ printMonthly(); }
   else if(a==='exportPdf'){ exportMonthlyPdf(); }
   else if(a==='exportStatement'){ exportMonthlyPdf('total'); }
+  else if(a==='importStmt'){ pickStatementPdf(); }
+  else if(a==='saveStmtImport'){ saveStmtImport(); }
   else if(a==='exportExcel'){ exportExcel(); }
   else if(a==='backup'){ backup(); }
   else if(a==='restore'){ pickFile('restore'); }
@@ -595,6 +635,20 @@ async function exportMonthlyPdf(mode){
     page++;
     y = end;
   }
+  // طبقة بيانات مخفية (نص أبيض صغير): تسمح برفع نفس الـPDF تاني والتطبيق يقرا الأيام ويكتب البيان لوحده
+  try{
+    const y0 = ui.mY, m0 = ui.mM;
+    const lines = activeInMonth(y0, m0).map(p => '#GS ' + p.nid + ' ' + (sessionsOf(p.nid, y0, m0).join(',') || '-'));
+    pdf.setFontSize(1);
+    pdf.setTextColor(255,255,255);
+    const perPage = 88;
+    for(let i=0; i<lines.length; i+=perPage){
+      const pn = Math.floor(i/perPage) + 1;
+      if(pn > pdf.getNumberOfPages()) pdf.addPage();
+      pdf.setPage(pn);
+      lines.slice(i, i+perPage).forEach((t,k) => { try{ pdf.text(t, 2, 4 + k*6); }catch(e){} });
+    }
+  }catch(e){}
   const fname = (uptoTotal ? 'كشف حساب تجهيز - ' : 'بيان جلسات الغسيل - ') + MONTHS[ui.mM-1] + ' ' + ui.mY + '.pdf';
   const blob = pdf.output('blob');
   try{
@@ -613,6 +667,143 @@ async function exportMonthlyPdf(mode){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   showToast('الـPDF نزل على الجهاز');
+}
+
+/* ---------- رفع بيان PDF واستخراج الأيام تلقائي ---------- */
+let pendingStmt = null;
+function pickStatementPdf(){
+  const el = document.createElement('input');
+  el.type = 'file'; el.accept = 'application/pdf,.pdf';
+  el.onchange = async () => {
+    const f = el.files && el.files[0];
+    if(!f) return;
+    showToast('بقرا البيان…');
+    try{
+      const parsed = await readStatementPdf(f);
+      showStatementPreview(parsed, f.name);
+    }catch(e){
+      openModal('<h3>مش قادر أقرا الملف</h3><div class="sub">'+esc(e.message||'خطأ')+'</div>'+
+        '<div class="card">لو الملف صورة (سكان) مش هينفع يتقرا. ارفع PDF فيه نص، أو اكتب الأيام بإيدك.</div>'+
+        '<div class="btns"><button class="btn" data-act="closeModal">تمام</button></div>');
+    }
+  };
+  el.click();
+}
+async function readStatementPdf(file){
+  if(typeof pdfjsLib === 'undefined') throw new Error('مكتبة قراءة الـPDF مش محمّلة');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js?v=' + APP_VERSION;
+  const buf = await file.arrayBuffer();
+  let pdf;
+  try{ pdf = await pdfjsLib.getDocument({ data:new Uint8Array(buf) }).promise; }
+  catch(e1){ try{ pdfjsLib.GlobalWorkerOptions.workerSrc=''; }catch(e2){} pdf = await pdfjsLib.getDocument({ data:new Uint8Array(buf) }).promise; }
+  const rows = [];
+  let allText = '';
+  const pages = Math.min(pdf.numPages, 12);
+  for(let i=1;i<=pages;i++){
+    const page = await pdf.getPage(i);
+    const tc = await page.getTextContent();
+    const lines = [];
+    tc.items.forEach(it => {
+      const str = (it.str||'').trim();
+      if(!str) return;
+      const yy = Math.round(it.transform[5]), xx = it.transform[4];
+      allText += ' ' + str;
+      let ln = lines.find(l => Math.abs(l.y - yy) <= 5);
+      if(!ln){ ln = { y:yy, items:[] }; lines.push(ln); }
+      ln.items.push({ s:str, x:xx });
+    });
+    lines.forEach(l => { l.items.sort((a,b)=>a.x-b.x); rows.push(l); });
+  }
+  let m = null, yr = null;
+  MONTHS.forEach((mn,i) => { if(m === null && allText.indexOf(mn) >= 0) m = i+1; });
+  const ym = allText.match(/\b(20\d\d)\b/); if(ym) yr = +ym[1];
+
+  // (1) الطبقة المخفية اللي التطبيق نفسه بيكتبها
+  const hidden = {};
+  rows.forEach(r => {
+    const cells = r.items.flatMap(i => i.s.split(/\s+/).filter(Boolean));
+    const idIdx = cells.findIndex(c => /^\d{14}$/.test(c));
+    if(idIdx < 0) return;
+    const listTok = cells.slice(idIdx+1).find(c => /^\d{1,2}(,\d{1,2})*$/.test(c));
+    if(!listTok) return;
+    const days = listTok.split(',').map(Number).filter(d => d>=1 && d<=31).slice(0,15).sort((a,b)=>a-b);
+    if(days.length) hidden[cells[idIdx]] = days;
+  });
+  if(Object.keys(hidden).length) return { map:hidden, how:'hidden', month:m, year:yr };
+
+  // (2) قراءة بالأعمدة من صف العناوين 1–15
+  let header = null;
+  rows.forEach(r => {
+    const nums = r.items.filter(i => /^\d{1,2}$/.test(i.s) && +i.s >= 1 && +i.s <= 15).map(i => ({ v:+i.s, x:i.x }));
+    if(nums.length < 8) return;
+    const byVal = {};
+    nums.forEach(n => { if(byVal[n.v] === undefined) byVal[n.v] = n.x; });
+    let best = [];
+    for(let st=1; st<=15; st++){
+      const run = []; let v = st;
+      while(byVal[v] !== undefined && run.length < 15){ run.push(v); v++; }
+      if(run.length > best.length) best = run;
+    }
+    if(best.length >= 8 && (!header || best.length > header.seq.length)) header = { seq:best, byVal:byVal, row:r };
+  });
+  if(!header) throw new Error('مالقيتش صف الأعمدة (1–15) في الملف');
+  const centers = {}; header.seq.forEach(v => { centers[v] = header.byVal[v]; });
+  const xs = header.seq.map(v => header.byVal[v]);
+  const gap = xs.length > 1 ? Math.abs((xs[xs.length-1] - xs[0]) / (xs.length - 1)) : 20;
+  const map = {};
+  rows.forEach(r => {
+    if(r === header.row) return;
+    const idIt = r.items.find(i => /^\d{14}$/.test(i.s));
+    if(!idIt) return;
+    const cells = [];
+    r.items.forEach(it => {
+      if(it === idIt || !/^\d{1,2}$/.test(it.s)) return;
+      const v = +it.s;
+      if(v < 1 || v > 31) return;
+      let best = null, bd = 1e9;
+      Object.keys(centers).forEach(k => { const d = Math.abs(centers[k] - it.x); if(d < bd){ bd = d; best = k; } });
+      if(best === null || bd > gap * 0.6) return;
+      if(cells[+best - 1] === undefined) cells[+best - 1] = v;
+    });
+    const out = cells.filter(d => d !== undefined);
+    if(out.length) map[idIt.s] = out.slice(0,15).sort((a,b)=>a-b);
+  });
+  return { map:map, how:'columns', month:m, year:yr };
+}
+function showStatementPreview(parsed, fname){
+  const y = parsed.year || ui.mY;
+  const m = parsed.month || ui.mM;
+  const ids = Object.keys(parsed.map);
+  if(!ids.length) throw new Error('مالقيتش أرقام قومية وأيام في الملف');
+  const found = [], missing = [];
+  ids.forEach(nid => {
+    const p = S.patients.find(x => x.nid === nid) || (S.archive||[]).find(x => x.nid === nid);
+    (p ? found : missing).push({ nid:nid, name:p ? p.name : nid, days:parsed.map[nid] });
+  });
+  pendingStmt = { map:parsed.map, y:y, m:m, ids:found.map(f => f.nid) };
+  const rowsHtml = found.slice(0, 60).map(f =>
+      '<tr><td style="font-size:11px">'+esc(f.name)+'</td><td style="font-size:11px">'+esc(f.nid)+'</td>'+
+      '<td><b>'+f.days.length+'</b></td><td style="font-size:10.5px">'+esc(f.days.join('، '))+'</td></tr>').join('');
+  openModal(
+    '<h3>معاينة البيان المرفوع</h3>'+
+    '<div class="sub">'+esc(fname)+' · '+MONTHS[m-1]+' '+y+' · قراءة '+(parsed.how==='hidden'?'من بيانات الملف':'من الأعمدة')+'</div>'+
+    '<div class="card" style="font-size:12.5px">هيتحدّث <b>'+found.length+'</b> مريض. '+
+      (missing.length ? '<span style="color:#8A1F1F">'+missing.length+' رقم قومي مش موجود في المرضى ومش هيتسجل.</span>' : 'كل الأرقام موجودة في المرضى.')+'</div>'+
+    (found.length ? '<div class="card" style="padding:6px;max-height:46vh;overflow:auto"><table class="tbl" style="font-size:11px"><thead><tr><th>الاسم</th><th>الرقم القومي</th><th>الإجمالي</th><th>الأيام</th></tr></thead><tbody>'+rowsHtml+'</tbody></table></div>' : '')+
+    '<div class="btns" style="margin-top:10px">'+
+      (found.length ? '<button class="btn teal" data-act="saveStmtImport">حفظ وتحديث البيان</button>' : '')+
+      '<button class="btn ghost" data-act="closeModal">إلغاء</button>'+
+    '</div>'
+  );
+}
+function saveStmtImport(){
+  if(!pendingStmt) return;
+  const { map, y, m, ids } = pendingStmt;
+  ids.forEach(nid => { S.sessions[sessKey(nid, y, m)] = map[nid].slice(0,15).sort((a,b)=>a-b); });
+  ui.mY = y; ui.mM = m;
+  pendingStmt = null;
+  save(); closeModal(); render();
+  showToast('اتحدّث '+ids.length+' مريض والبيان اتكتب تلقائي');
 }
 
 /* ---------- excel export ---------- */
