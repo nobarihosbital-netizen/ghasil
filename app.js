@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 53;
+const APP_VERSION = 54;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -203,7 +203,6 @@ const TABS = [
   { id:'patients',  ic:'👥', l:'المرضى' },
   { id:'current',   ic:'💧', l:'مرضى حالين' },
   { id:'monthly',   ic:'🗓️', l:'تقرير شهري' },
-  { id:'decisions', ic:'⏳', l:'القرارات' },
   { id:'ks',        ic:'🧾', l:'كشف حساب' },
   { id:'more',      ic:'☰',  l:'المزيد' }
 ];
@@ -237,7 +236,6 @@ function render(){
   if(route==='patients') v.innerHTML = viewPatients();
   else if(route==='current') v.innerHTML = viewCurrent();
   else if(route==='monthly') v.innerHTML = viewMonthly();
-  else if(route==='decisions') v.innerHTML = viewDecisions();
   else if(route==='more') v.innerHTML = viewMore();
   else if(route==='gov') v.innerHTML = viewGov();
   else if(route==='archive') v.innerHTML = viewArchive();
@@ -2296,7 +2294,7 @@ function viewWelcome(){
   try{ savedNav = JSON.parse(sessionStorage.getItem('ghasil_nav') || 'null'); }catch(e){}
   if(savedNav && savedNav.ui) ui = Object.assign(ui, savedNav.ui);
   const h = (location.hash||'').replace('#','') || (savedNav ? savedNav.route : '');
-  if(h && (['patients','current','monthly','decisions','more','ks','gov','archive','renew','search','dash','settings'].indexOf(h)>=0)) route = h;
+  if(h && (['patients','current','monthly','more','ks','gov','archive','renew','search','dash','settings'].indexOf(h)>=0)) route = h;
   if((location.search||'').indexOf('print=1') >= 0){
     const q = new URLSearchParams(location.search);
     ui.mM = +(q.get('m') || ui.mM); ui.mY = +(q.get('y') || ui.mY);
