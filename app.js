@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 81;
+const APP_VERSION = 82;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -1429,10 +1429,10 @@ function ksApplyStyles(sheetXml, styleMap, base){
   });
 }
 
-function xlsxSaveWithPickers(wb, fname, listRef){
+function buildXlsxBytes(wb, listRef){
   let bytes = null;
   try{ bytes = XLSX.write(wb, { type:'array', bookType:'xlsx', compression:false }); }
-  catch(e){ window.__xlErr = String((e && e.message) || e); alert('مشكلة في تصنيع الإكسل: ' + ((e && e.message) || e)); return; }
+  catch(e){ window.__xlErr = String((e && e.message) || e); alert('مشكلة في تصنيع الإكسل: ' + ((e && e.message) || e)); return null; }
   try{
     const u8 = new Uint8Array(bytes);
     const map = zipEntries(u8);
@@ -1461,13 +1461,6 @@ function xlsxSaveWithPickers(wb, fname, listRef){
         if(n === key){
           let xml = dec.decode(data);
           if(styleMap.length) xml = ksApplyStyles(xml, styleMap, styleBase);
-          if(listRef){
-            const dv = '<dataValidations count="2">'+
-              '<dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="B8"><formula1>'+listRef+'</formula1></dataValidation>'+
-              '<dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="B9"><formula1>'+listRef+'</formula1></dataValidation>'+
-            '</dataValidations>';
-            if(xml.indexOf('<dataValidations') < 0) xml = xml.replace('</worksheet>', dv + '</worksheet>');
-          }
           data = enc.encode(xml);
         } else if(n === mxKey && mxMap.length){
           let xml = dec.decode(data);
@@ -1481,6 +1474,11 @@ function xlsxSaveWithPickers(wb, fname, listRef){
       bytes = ks3zip(files);
     }
   }catch(e){ window.__xlErr = String((e && e.message) || e); }
+  return bytes;
+}
+function xlsxSaveWithPickers(wb, fname, listRef){
+  const bytes = buildXlsxBytes(wb, listRef);
+  if(!bytes) return;
   saveBytes(bytes, fname, XLSX_MIME);
 }
 function exportTwoSheetsExcel(){
@@ -1669,8 +1667,8 @@ function viewSettings(){
   '<div class="card"><h2 style="font-size:14px">النسخ والتصدير</h2>'+
     '<div class="btns">'+
       '<button class="btn teal wide" data-act="forceUpdate">تحديث التطبيق (جيب آخر نسخة)</button>'+
+      '<button class="btn teal wide" data-act="saveAll">حفظ الكل — إكسل + نسخة احتياطية</button>'+
       '<button class="btn wide" data-act="exportExcel">إكسل بكل حاجة (كل الشيتات)</button>'+
-      '<button class="btn ghost wide" data-act="exportAllText">ملف تكست بكل البيانات (TXT)</button>'+
       '<button class="btn ghost wide" data-act="backup">نسخة احتياطية (json)</button>'+
       '<label class="btn ghost wide filelabel">استرجاع نسخة احتياطية<input type="file" class="fileinput" data-mode="json" accept=".json,application/json"></label>'+
       '<label class="btn ghost wide filelabel">استيراد ملف الإكسل الأصلي<input type="file" class="fileinput" data-mode="xlsx" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"></label>'+
@@ -1698,7 +1696,10 @@ document.addEventListener('click', e => {
   }
   else if(a==='closeModal'){ closeModal(); }
   else if(a==='savePending'){ savePending(); }
+  else if(a==='saveManyRetry'){ saveManyRetry(); }
+  else if(a==='saveManyOne'){ saveManyOne(+el.dataset.i); }
   else if(a==='saveOpen'){ saveOpen(); }
+  else if(a==='saveAll'){ exportEverything(); }
   else if(a==='pfilter'){ ui.pfilter = el.dataset.f; render(); }
   else if(a==='afilter'){ ui.afilter = el.dataset.f; render(); }
   else if(a==='archiveEdit'){ archiveForm(+el.dataset.i); }
@@ -1736,7 +1737,6 @@ document.addEventListener('click', e => {
   else if(a==='listPdf'){ exportListPdf(); }
   else if(a==='listExcel'){ exportListExcel(); }
   else if(a==='clearDates'){ ui.pFrom = ''; ui.pTo = ''; render(); }
-  else if(a==='exportAllText'){ exportAllText(); }
   else if(a==='backup'){ backup(); }
   else if(a==='restore'){ pickFile('restore'); }
   else if(a==='importXlsx'){ pickFile('xlsx'); }
@@ -2002,10 +2002,10 @@ function exportListExcel(){
 
 function exportExcel(){
   if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
-  try{ exportExcelInner(); }
+  try{ xlsxSaveWithPickers(buildFullWorkbook(), 'نظام الغسيل الكلوي.xlsx'); }
   catch(e){ alert('مشكلة في تصدير الإكسل: ' + ((e && e.message) || e)); }
 }
-function exportExcelInner(){
+function buildFullWorkbook(){
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views:[{ RTL:true }], CalcPr:{ fullCalcOnLoad:true } };
 
@@ -2083,68 +2083,71 @@ function exportExcelInner(){
 
   // بيان الجلسات + كشف حساب (شيت لكل تاب)
   let __ksRef = null;
-  try{ if(addSessionsAndSearchSheets(wb)) __ksRef = window.__ksListRef || null; }catch(e){}
+  try{ addSessionsAndSearchSheets(wb); }catch(e){ window.__xlErr = String((e && e.message) || e); }
 
-  xlsxSaveWithPickers(wb, 'نظام الغسيل الكلوي.xlsx', __ksRef);
+  return wb;
 }
-
-/* ---------- نسخة نصية بكل البيانات (TXT) ---------- */
-function buildAllText(){
-  const L = [];
-  const h2 = S.settings.header2 || 'مستشفى النوبارية المركزي';
-  const d = new Date(), p2 = n => ('0'+n).slice(-2);
-  L.push(h2 + ' — وحدة الغسيل الكلوي');
-  L.push('ملف نصي بكل بيانات النظام');
-  L.push('تاريخ الطباعة: ' + p2(d.getDate()) + '/' + p2(d.getMonth()+1) + '/' + d.getFullYear() + ' — ' + p2(d.getHours()) + ':' + p2(d.getMinutes()));
-  L.push('المرضى: ' + S.patients.length + ' · الأرشيف: ' + S.archive.length + ' · التجديد: ' + S.renew.length + ' · كشف الجهات: ' + S.gov.length);
-  L.push('');
-  L.push('==================== المرضى الحاليين ====================');
-  L.push('م | الاسم | الرقم القومي | الجهة | بداية القرار | انتهاء القرار | رقم القرار | الحالة');
-  sortByGov(S.patients.slice()).forEach((p,i) => {
-    const st = statusOf(p);
-    L.push([i+1, p.name, p.nid, govOfPatient(p).label, fmt(p.start), fmt(p.end), p.dec || '—', st.label].join(' | '));
-  });
-  L.push('');
-  L.push('==================== جلسات كل مريض ====================');
-  sortByGov(S.patients.slice()).forEach(p => {
-    const ms = sessionMonths(p.nid).slice().sort((a,b)=>(a.y*12+a.m)-(b.y*12+b.m));
-    if(!ms.length) return;
-    let tot = 0;
-    const lines = [];
-    ms.forEach(x => {
-      const days = sessionsOf(p.nid, x.y, x.m).slice().sort((a,b)=>a-b);
-      const n = days.length || x.c; tot += n;
-      lines.push(MONTHS[x.m-1] + ' ' + x.y + ': ' + n + ' جلسة' + (days.length ? ' — يوم (' + days.join('، ') + ')' : ''));
-    });
-    L.push('');
-    L.push('— ' + p.name + ' — ' + p.nid + ' — الإجمالي ' + tot + ' جلسة');
-    lines.forEach(t => L.push('    ' + t));
-  });
-  L.push('');
-  L.push('==================== الأرشيف ====================');
-  L.push('م | الاسم | الرقم القومي | الحالة | بداية | انتهاء | رقم القرار | تاريخ الوفاة | السبب | ملاحظات');
-  (S.archive || []).forEach((a,i) => {
-    L.push([i+1, a.name, a.nid, a.st || '', fmt(a.start), fmt(a.end), a.dec || '—', fmt(a.death), a.reason || 'غير محدد', a.notes || ''].join(' | '));
-  });
-  L.push('');
-  L.push('==================== التجديد ====================');
-  L.push('م | الاسم | الرقم القومي | الحالة | بداية | انتهاء | رقم القرار');
-  (S.renew || []).forEach((r,i) => {
-    L.push([i+1, r.name, r.nid, r.st || '', fmt(r.start), fmt(r.end), r.dec || '—'].join(' | '));
-  });
-  L.push('');
-  L.push('==================== كشف الجهات ====================');
-  L.push('م | الاسم | الرقم القومي | الجهة');
-  (S.gov || []).forEach((g,i) => { L.push([i+1, g.name, g.nid, g.g || ''].join(' | ')); });
-  L.push('');
-  L.push('— نهاية الملف —');
-  return '\uFEFF' + L.join('\r\n');
-}
-function exportAllText(){
+function exportEverything(){
+  if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
   try{
-    const txt = buildAllText();
-    saveBytes(new TextEncoder().encode(txt), 'الغسيل الكلوي - كل البيانات.txt', 'text/plain');
-  }catch(e){ alert('مشكلة في تصنيع ملف التكست: ' + ((e && e.message) || e)); }
+    const wb = buildFullWorkbook();
+    const xb = buildXlsxBytes(wb, null);
+    if(!xb){ alert('مشكلة في تصنيع الإكسل'); return; }
+    const jb = new TextEncoder().encode(JSON.stringify(S, null, 1));
+    saveMany([
+      makeFile(xb, 'نظام الغسيل الكلوي.xlsx', XLSX_MIME),
+      makeFile(jb, 'الغسيل الكلوي - نسخة احتياطية.json', 'application/json')
+    ]);
+  }catch(e){ alert('مشكلة في الحفظ: ' + ((e && e.message) || e)); }
+}
+
+let __pendingMany = null;
+async function shareFiles(files){
+  if(!navigator.share || !files || !files.length) return 'fail';
+  try{ await navigator.share({ files: files }); return 'ok'; }
+  catch(e){
+    if(e && e.name === 'AbortError') return 'abort';
+    __saveErr = saveErrText(e);
+    return 'fail';
+  }
+}
+function saveManyModal(){
+  const fs = __pendingMany || [];
+  openModal('<h3 style="margin:0 0 6px">الملفات جاهزة</h3>'+
+    '<div class="sub" style="word-break:break-word">'+fs.map(f => esc(f.name)).join('<br>')+'</div>'+
+    '<button class="btn teal" data-act="saveManyRetry" style="width:100%;margin-top:12px">حفظ الملفين مع بعض</button>'+
+    fs.map((f,i) => '<button class="btn ghost" data-act="saveManyOne" data-i="'+i+'" style="width:100%;margin-top:8px">حفظ: '+esc(f.name)+'</button>').join('')+
+    '<div class="sub" style="margin-top:8px;text-align:center">على الآيفون: «حفظ في الملفات» ← «التنزيلات». لو سأل: اختار «استبدال».</div>'+
+    (__saveErr ? '<div class="sub" style="margin-top:6px;text-align:center;color:#B3261E">'+esc(__saveErr)+'</div>' : '')+
+    '<div style="margin-top:8px"><button class="btn ghost sm" data-act="closeModal" style="width:100%">إلغاء</button></div>');
+}
+async function saveMany(files){
+  __saveErr = '';
+  files = (files || []).filter(Boolean);
+  if(!files.length){ alert('مفيش ملفات'); return; }
+  __pendingMany = files;
+  __pendingFile = files[0];
+  __pendingName = files[0].name;
+  const r = await shareFiles(files);
+  if(r === 'ok'){ showToast('اتحفظوا — لو سأل: اختار «استبدال»'); return; }
+  if(r === 'abort') return;
+  saveManyModal();
+}
+async function saveManyRetry(){
+  const fs = __pendingMany || [];
+  const r = await shareFiles(fs);
+  if(r === 'ok'){ closeModal(); showToast('اتحفظوا — لو سأل: اختار «استبدال»'); return; }
+  if(r === 'abort') return;
+  saveManyModal();
+}
+async function saveManyOne(i){
+  const fs = __pendingMany || [];
+  const f = fs[i];
+  if(!f) return;
+  const r = await shareFiles([f]);
+  if(r === 'ok'){ showToast('اتحفظ — لو سأل: اختار «استبدال»'); return; }
+  if(r === 'abort') return;
+  saveManyModal();
 }
 /* ---------- backup / restore / import ---------- */
 async function backup(){
