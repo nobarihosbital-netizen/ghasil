@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 42;
+const APP_VERSION = 43;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -118,9 +118,13 @@ function activeInMonth(y, m){
   });
 }
 
-/* المرضى اللي ليهم جلسات فعلاً في الشهر — دول بس اللي بيطلعوا في البيان */
+/* المرضى الشغالين (مش خارج ومش منتهي) — دول اللي بيطلعوا في بيان الشهر، ولو مفيش جلسات يبقى ٠ */
 function monthPatients(y, m){
-  return activeInMonth(y, m).filter(p => sessionsOf(p.nid, y, m).length > 0);
+  return S.patients.filter(p => {
+    if(p.exitReason) return false;
+    if(statusOf(p).k === 'exp') return false;
+    return true;
+  });
 }
 function sessKey(nid, y, m){ return nid+'|'+y+'|'+m; }
 function sessionsOf(nid, y, m){ return S.sessions[sessKey(nid,y,m)] || []; }
@@ -391,7 +395,7 @@ function viewMonthly(){
     '<div style="display:flex;justify-content:space-between;margin-top:10px;font-size:12.5px;color:#5A6672">'+
       '<span>عدد المرضى في البيان: <b>'+monthPatients(y, m).length+'</b></span><span>إجمالي الجلسات: <b>'+total+'</b></span>'+
     '</div>'+
-    (monthPatients(y, m).length ? '' : '<div style="margin-top:6px;font-size:12.5px;color:#B23B3B;font-weight:700">مفيش جلسات متسجّلة في الشهر ده — البيان فاضي، سجّل الأيام الأول.</div>')+
+    (monthPatients(y, m).length ? '' : '<div style="margin-top:6px;font-size:12.5px;color:#B23B3B;font-weight:700">مفيش مرضى شغالين — مفيش بيان يطلع.</div>')+
     (fstat.patients ? '<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:12.5px;color:#1F4E5F">'+
       '<span>من ملف الجلسات: <b>'+fstat.patients+'</b> حالة</span><span><b>'+fstat.sessions+'</b> جلسة</span></div>' : '')+
     '<div class="grid2" style="margin-top:10px;gap:8px">'+
@@ -1204,7 +1208,7 @@ function printMonthly(mode){ buildPrint(mode); window.print(); }
 async function exportMonthlyPdf(mode){
   const uptoTotal = (mode === 'total');
   if(!monthPatients(ui.mY, ui.mM).length){
-    alert('مفيش حالات في ' + MONTHS[ui.mM-1] + ' ' + ui.mY + ' — مفيش جلسات متسجّلة، فمفيش بيان يتطبع.');
+    alert('مفيش مرضى شغالين — مفيش بيان يتطبع.');
     return;
   }
   if(typeof html2canvas === 'undefined' || !window.jspdf){ printMonthly(mode); return; }
@@ -1823,7 +1827,7 @@ function monthFileFname(ext){
 }
 function exportMonthlyExcel(){
   const y = ui.mY, m = ui.mM, list = monthPatients(y, m);
-  if(!list.length){ alert('مفيش حالات في ' + MONTHS[m-1] + ' ' + y + ' — مفيش جلسات متسجّلة، فالبيان فاضي.'); return; }
+  if(!list.length){ alert('مفيش مرضى شغالين — مفيش بيان يطلع.'); return; }
   const monthTxt = MONTHS[m-1] + ' ' + y;
   const total = list.reduce((a,p) => a + sessionsOf(p.nid, y, m).length, 0);
   const NC = 23;
