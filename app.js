@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 68;
+const APP_VERSION = 69;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -1182,6 +1182,13 @@ function addSessionsAndSearchSheets(wb){
     months.forEach(x => row.push(monthCount(p.nid, x.y, x.m) || ''));
     aoa1.push(row);
   });
+  const lastPatientRow = aoa1.length;                     // آخر صف مرضى (قبل صف الإجمالي)
+  const totalRow = [scell(''), scell(''), scell('الإجمالي'), scell('')];
+  months.forEach((x,i) => {
+    const col = ks3col(5 + i);
+    totalRow.push({ t:'n', f:'SUM('+col+'4:'+col+lastPatientRow+')' });
+  });
+  aoa1.push(totalRow);
   const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
   ws1['!cols'] = [5,17,32,14].concat(Array(months.length).fill(6)).map(w => ({ wch:w }));
   const merges1 = [{ s:{r:0,c:0}, e:{r:0,c:nCols-1} }];
@@ -1193,7 +1200,7 @@ function addSessionsAndSearchSheets(wb){
     }
   }
   ws1['!merges'] = merges1;
-  ws1['!autofilter'] = { ref: 'A3:' + ks3col(nCols) + aoa1.length };
+  ws1['!autofilter'] = { ref: 'A3:' + ks3col(nCols) + lastPatientRow };
   XLSX.utils.book_append_sheet(wb, ws1, 'بيان الجلسات');
 
   /* ---------- شيت ٢: كشف حساب — تكتب الرقم القومي فيظهر شهوره الفعلية بس ---------- */
