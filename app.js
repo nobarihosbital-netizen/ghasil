@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 38;
+const APP_VERSION = 39;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -368,11 +368,14 @@ function viewMonthly(){
     '</div>'+
     (fstat.patients ? '<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:12.5px;color:#1F4E5F">'+
       '<span>من ملف الجلسات: <b>'+fstat.patients+'</b> حالة</span><span><b>'+fstat.sessions+'</b> جلسة</span></div>' : '')+
-    '<div class="btns" style="margin-top:10px">'+
+    '<div class="grid2" style="margin-top:10px;gap:8px">'+
       '<button class="btn teal sm" data-act="exportPdf">حفظ PDF (A4 أفقي)</button>'+
+      '<button class="btn teal sm" data-act="exportMonthXls">حفظ إكسل (الشهر)</button>'+
+    '</div>'+
+    '<div class="btns" style="margin-top:8px">'+
       '<button class="btn sm" data-act="exportStatement">كشف حساب تجهيز</button>'+
       '<button class="btn ghost sm" data-act="importStmtXls">رفع بيان إكسل</button>'+
-      '<button class="btn ghost sm" data-act="exportExcel">تصدير إكسل</button>'+
+      '<button class="btn ghost sm" data-act="exportExcel">تصدير إكسل (كل الشيتات)</button>'+
     '</div>'+
     (fstat.patients ? '<div class="btns" style="margin-top:8px">'+
       '<button class="btn teal sm" data-act="monthFilePdf">بيان الشهر من الملف (PDF)</button>'+
@@ -1075,6 +1078,7 @@ document.addEventListener('click', e => {
   else if(a==='clearSlot'){ clearSlot(el.dataset.nid, +el.dataset.i); }
   else if(a==='printMonthly'){ printMonthly(); }
   else if(a==='exportPdf'){ exportMonthlyPdf(); }
+  else if(a==='exportMonthXls'){ exportMonthlyExcel(); }
   else if(a==='exportStatement'){ exportMonthlyPdf('total'); }
   else if(a==='importStmt'){ pickStatementPdf(); }
   else if(a==='importStmtXls'){ pickStatementXlsx(); }
@@ -1770,6 +1774,85 @@ async function importSessionsWorkbook(buf){
 
 function monthFileFname(ext){
   return 'بيان جلسات ' + MONTHS[ui.mM-1] + ' ' + ui.mY + ' (من الملف).' + ext;
+}
+function exportMonthlyExcel(){
+  const y = ui.mY, m = ui.mM, list = activeInMonth(y, m);
+  const monthTxt = MONTHS[m-1] + ' ' + y;
+  const total = list.reduce((a,p) => a + sessionsOf(p.nid, y, m).length, 0);
+  const NC = 23;
+  const lastCol = ks3col(NC);
+  const rowsXml = [], merges = ['A1:'+lastCol+'1', 'A2:'+lastCol+'2'];
+  const put = (r, cells, h) => rowsXml.push({ r:r, cells:cells, h:h || 20 });
+  put(1, [{ c:1, s:1, v:(S.settings.header2 || 'مستشفى النوبارية المركزي') + ' — بيان عدد الجلسات الغسيل الكلوي شهري' }], 26);
+  put(2, [{ c:1, s:2, v:'الشهر: ' + monthTxt + ' · عدد المرضى: ' + list.length + ' · إجمالي الجلسات: ' + total }], 17);
+  put(3, [], 6);
+  const hdr = [{ c:1, s:3, v:'م' }, { c:2, s:3, v:'الرقم القومي' }, { c:3, s:3, v:'الاسم' },
+               { c:4, s:3, v:'الشهر' }, { c:5, s:3, v:'السنة' }];
+  for(let i=0;i<15;i++) hdr.push({ c:6+i, s:3, v:i+1, num:true });
+  hdr.push({ c:21, s:3, v:'الإجمالي' }, { c:22, s:3, v:'ملاحظات' }, { c:23, s:3, v:'البيان التلقائي' });
+  put(4, hdr, 24);
+  list.forEach((p,i) => {
+    const days = sessionsOf(p.nid, y, m);
+    const cells = [{ c:1, s:10, v:i+1, num:true }, { c:2, s:10, v:p.nid }, { c:3, s:9, v:p.name },
+                   { c:4, s:10, v:MONTHS[m-1] }, { c:5, s:10, v:y, num:true }];
+    for(let k=0;k<15;k++) cells.push({ c:6+k, s:10, v:(days[k] || ''), num:!!days[k] });
+    cells.push({ c:21, s:10, v:days.length, num:true });
+    cells.push({ c:22, s:9, v:'' });
+    cells.push({ c:23, s:9, v:statement(p.nid, y, m).replace(/\n/g, ' — ') });
+    put(5+i, cells);
+  });
+  const totRow = 5 + Math.max(list.length, 1);
+  if(!list.length) put(5, [{ c:1, s:9, v:'مفيش مرضى مسجّلين في الشهر ده' }], 24);
+  put(totRow, [{ c:1, s:11, v:'الإجمالي الكلي' }, { c:21, s:12, v:total, num:true }]);
+  merges.push('A'+totRow+':E'+totRow);
+  put(totRow+1, [], 8);
+  put(totRow+2, [{ c:2, s:13, v:'المختص' }, { c:16, s:13, v:'يعتمد مدير مستشفى' }], 26);
+  merges.push('B'+(totRow+2)+':D'+(totRow+2), 'P'+(totRow+2)+':'+lastCol+(totRow+2));
+  const sd = rowsXml.map(rw => {
+    const cells = rw.cells.map(c => {
+      const ref = ks3col(c.c) + rw.r;
+      if(c.num) return '<c r="'+ref+'" s="'+c.s+'"><v>'+c.v+'</v></c>';
+      return '<c r="'+ref+'" s="'+c.s+'" t="inlineStr"><is><t xml:space="preserve">'+ks3xesc(c.v)+'</t></is></c>';
+    }).join('');
+    return '<row r="'+rw.r+'" ht="'+rw.h+'" customHeight="1">'+cells+'</row>';
+  }).join('');
+  const widths = [5, 15, 36, 10, 7].concat(Array(15).fill(4.2)).concat([9, 12, 40]);
+  const cols = widths.map((w,i) => '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('');
+  const sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'+
+    '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'+
+    '<sheetViews><sheetView rightToLeft="1" tabSelected="1" workbookViewId="0"/></sheetViews>'+
+    '<sheetFormatPr defaultRowHeight="15"/><cols>'+cols+'</cols>'+
+    '<sheetData>'+sd+'</sheetData>'+
+    '<mergeCells count="'+merges.length+'">'+merges.map(mg => '<mergeCell ref="'+mg+'"/>').join('')+'</mergeCells>'+
+    '<pageMargins left="0.25" right="0.25" top="0.35" bottom="0.35" header="0.2" footer="0.2"/>'+
+    '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>';
+  const ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'+
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'+
+    '<Default Extension="xml" ContentType="application/xml"/>'+
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+
+    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'+
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>';
+  const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+  const wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'+
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
+  const wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'+
+    '<sheets><sheet name="بيان الشهر" sheetId="1" r:id="rId1"/></sheets></workbook>';
+  const bytes = ks3zip([
+    { name:'[Content_Types].xml', data: ct },
+    { name:'_rels/.rels', data: rels },
+    { name:'xl/workbook.xml', data: wb },
+    { name:'xl/_rels/workbook.xml.rels', data: wbRels },
+    { name:'xl/styles.xml', data: ks3Styles() },
+    { name:'xl/worksheets/sheet1.xml', data: sheet }
+  ]);
+  saveBytes(bytes, 'بيان جلسات الغسيل - ' + monthTxt + '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 function exportMonthFileExcel(){
   if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
