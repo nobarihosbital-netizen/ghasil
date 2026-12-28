@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 54;
+const APP_VERSION = 55;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -200,9 +200,9 @@ $('#modal').addEventListener('click', e => { if(e.target.id === 'modal') closeMo
 
 /* ---------- router ---------- */
 const TABS = [
-  { id:'patients',  ic:'👥', l:'المرضى' },
   { id:'current',   ic:'💧', l:'مرضى حالين' },
   { id:'monthly',   ic:'🗓️', l:'تقرير شهري' },
+  { id:'patients',  ic:'👥', l:'المرضى' },
   { id:'ks',        ic:'🧾', l:'كشف حساب' },
   { id:'more',      ic:'☰',  l:'المزيد' }
 ];
