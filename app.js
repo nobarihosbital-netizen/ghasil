@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 49;
+const APP_VERSION = 50;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -127,6 +127,16 @@ function currentPatients(){
 function monthPatients(y, m){ return currentPatients(); }
 function sessKey(nid, y, m){ return nid+'|'+y+'|'+m; }
 function sessionsOf(nid, y, m){ return S.sessions[sessKey(nid,y,m)] || []; }
+function totalSessions(nid){
+  let n = 0;
+  const pre = String(nid) + '|';
+  Object.keys(S.sessions || {}).forEach(k => {
+    if(k.indexOf(pre) === 0) n += (S.sessions[k] || []).length;
+  });
+  const o = (S.msess || {})[nid];
+  if(o) Object.keys(o).forEach(k => { n += (+o[k] || 0); });
+  return n;
+}
 function mkey(y, m){ return y + '-' + pad(m); }
 function monthlyFromFile(nid, y, m){
   const o = (S.msess || {})[nid];
@@ -230,7 +240,6 @@ function filteredPatients(){
   const q = ui.pq.trim();
   let list = S.patients.slice();
   if(ui.pfilter==='active') list = list.filter(p => !p.exitReason);
-  else if(ui.pfilter!=='all') list = list.filter(p => statusOf(p).k === ui.pfilter);
   if(dateFilterActive()){
     list = list.filter(p => {
       const v = dateFieldOf(p);
@@ -254,9 +263,14 @@ function viewPatients(){
     return '<div class="rowline" data-act="edit" data-id="'+p.id+'">'+
       '<div style="min-width:0"><div class="nm">'+esc(p.name)+'</div>'+
       '<div class="meta">'+esc(p.nid)+' · '+esc(p.user||'بدون يوزر')+' · '+(p.end?('ينتهي '+fmt(p.end)):'بدون تاريخ')+'</div>'+
+      '<div class="meta">الجلسات المسجلة: <b>'+totalSessions(p.nid)+'</b></div>'+
       (p.notes?'<div class="meta" style="color:#2E7D32">'+esc(p.notes)+'</div>':'')+'</div>'+
       '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
   }).join('');
+  const archRows = (ui.pq.trim() ? S.archive.filter(a2 => (a2.name||'').includes(ui.pq.trim()) || (a2.nid||'').includes(ui.pq.trim())) : [])
+    .slice(0, 50).map(a2 => '<div class="rowline"><div style="min-width:0"><div class="nm">'+esc(a2.name)+'</div>'+
+      '<div class="meta">'+esc(a2.nid)+' · أرشيف · '+esc(a2.reason||'غير محدد')+'</div></div>'+
+      '<div class="side"><span class="pill p-exit">أرشيف</span></div></div>').join('');
   return ''+
   '<div class="kpis">'+
     kpi('إجمالي', all.length, 'blue')+kpi('شغالين', act.length, 'green')+
@@ -278,23 +292,19 @@ function viewPatients(){
     '<div class="btns" style="margin-top:8px">'+
       '<button class="btn teal sm" data-act="listPdf">PDF للقائمة</button>'+
       '<button class="btn sm" data-act="listExcel">إكسل للقائمة</button>'+
-      '<button class="btn ghost sm" data-act="clearDates">مسح التواريخ</button>'+
     '</div>'+
     (dateFilterActive() ? '<div class="sub" style="margin:8px 0 0">الفلتر: '+esc(dateFilterLabel())+' — <b>'+list.length+'</b> حالة</div>' : '')+
   '</div>'+
   '<div class="btns" style="margin-bottom:10px">'+
-    chip('all','الكل',ui.pfilter)+chip('active','شغالين',ui.pfilter)+chip('near','قرب ينتهي',ui.pfilter)+
-    chip('exp','منتهي',ui.pfilter)+chip('exit','خارج',ui.pfilter)+
+    chip('all','الكل',ui.pfilter)+chip('active','شغالين',ui.pfilter)+
   '</div>'+
   '<div class="btns" style="margin-bottom:10px">'+
-    '<button class="btn teal sm" data-act="new">+ مريض جديد</button>'+
     '<label class="btn ghost sm filelabel">📥 رفع ملف الجلسات'+
       '<input type="file" class="fileinput" data-mode="sess" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
     '</label>'+
-    '<button class="btn ghost sm" data-act="sessCsv">لصق بيانات CSV</button>'+
-    '<button class="btn ghost sm" data-act="go" data-r="search">بحث شامل</button>'+
   '</div>'+
   (rows || '<div class="empty">مفيش نتائج</div>')+
+  (archRows ? '<div class="sub" style="margin:12px 0 6px;font-weight:700">في الأرشيف</div>'+archRows : '')+
   '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>';
 }
 function viewCurrent(){
