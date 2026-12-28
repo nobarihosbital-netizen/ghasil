@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 89;
+const APP_VERSION = 93;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -348,7 +348,7 @@ function expiringRows(){
     const p = (S.patients || []).find(x => String(x.nid) === String(r.nid)) || null;
     if(p && p.exitReason) return;
     addRow({ p:p, name: r.name, nid: r.nid, end: r.end,
-      file: p ? (p.sysCode || '') : '', dec: r.dec || (p ? p.dec : ''),
+      file: p ? (p.sysCode || p.user || '') : '', dec: r.dec || (p ? p.dec : ''),
       sess: totalSessions(r.nid), inRenew: true });
   });
   /* ٢) المرضى الحاليين */
@@ -360,7 +360,7 @@ function expiringRows(){
     if(p.end < w.curStart || p.end > w.nextEnd) return;
     if(inRenew[String(p.nid)]) return;               /* ظاهر خلاص من ملف التجديد */
     addRow({ p:p, name: p.name, nid: p.nid, end: p.end,
-      file: p.sysCode || '', dec: p.dec || '', sess: totalSessions(p.nid), inRenew: false });
+      file: p.sysCode || p.user || '', dec: p.dec || '', sess: totalSessions(p.nid), inRenew: false });
   });
   out.sort((a,b) => (a.end < b.end ? -1 : (a.end > b.end ? 1 : 0)));
   return out;
@@ -383,6 +383,10 @@ function viewExpiring(){
       '<div class="side"><span class="pill '+r.cls+'">'+r.label+'</span></div></div>').join('');
   return '<h2>قرارات منتهية وقرب تنتهي</h2>'+
     '<div class="sub">قرارات '+esc(w.curLabel)+' اللي خلصت وماتجددتش + كل اللي بينتهي في '+esc(w.nextLabel)+' لحد آخر الشهر — مرتبة بتاريخ الانتهاء</div>'+
+    '<div class="btns" style="margin-bottom:10px">'+
+      '<button class="btn teal sm" data-act="expiringXlsx">📊 تصدير إكسل</button>'+
+      '<button class="btn ghost sm" data-act="expiringPdf">🖨️ تصدير PDF للطباعة</button>'+
+    '</div>'+
     '<div class="card" style="padding:10px;margin-bottom:10px">'+
       '<div style="display:flex;gap:8px;justify-content:space-between;text-align:center">'+
         '<div style="flex:1"><div style="font-size:20px;font-weight:900;color:#B3261E">'+late+'</div><div class="sub">منتهي</div></div>'+
@@ -391,6 +395,106 @@ function viewExpiring(){
       '</div></div>'+
     (body || '<div class="empty">مفيش قرارات في الفترة دي</div>')+
     '<div class="sub" style="text-align:center;margin-top:8px">دوس على أي حالة تفتحها وتجددها</div>';
+}
+function expiringTableHtml(){
+  const w = expiringWindow();
+  const rows = expiringRows();
+  const h2 = S.settings.header2 || 'مستشفى النوبارية المركزي';
+  const late = rows.filter(r => r.days < 0).length;
+  const th = ['م','الاسم','الرقم القومي','رقم القرار','انتهاء القرار','الأيام','الجلسات','الحالة','الشهر'];
+  const head = '<tr>' + th.map(t => '<th style="background:#12343F;color:#fff;font-size:11px;font-weight:800;padding:6px 4px;border:1px solid #12343F;text-align:center">'+t+'</th>').join('') + '</tr>';
+  const body = rows.map((r,i) => {
+    const bg = i % 2 ? '#F4F9FA' : '#FFFFFF';
+    const lateTxt = r.days < 0 ? ('متأخر ' + Math.abs(r.days) + ' يوم') : (r.days === 0 ? 'النهاردة' : ('باقي ' + r.days + ' يوم'));
+    const cells = [i+1, r.name, r.nid, r.dec || '—', fmt(r.end), lateTxt, r.sess, r.label, (r.thisMonth ? w.curLabel : w.nextLabel)];
+    return '<tr>' + cells.map((c,k) => {
+      const st = 'font-size:10.5px;padding:5px 4px;border:1px solid #9FB8BF;background:'+bg+';'+
+        (k===1 ? 'text-align:right;font-weight:700' : 'text-align:center')+
+        (k===5 && r.days < 0 ? ';color:#B3261E;font-weight:800' : '')+
+        (k===7 ? ';font-weight:800' : '');
+      return '<td style="'+st+'">'+esc(c)+'</td>';
+    }).join('') + '</tr>';
+  }).join('');
+  return '<div style="direction:rtl;font-family:Arial,Tahoma,sans-serif;color:#12343F;background:#fff">'+
+    '<div style="border-bottom:2px solid #1B5E6E;padding-bottom:6px;margin-bottom:8px;text-align:center">'+
+      '<div style="font-size:17px;font-weight:900">'+esc(h2)+'</div>'+
+      '<div style="font-size:13px;font-weight:800;margin-top:2px">قرارات منتهية وقرب تنتهي</div>'+
+      '<div style="font-size:11px;color:#5A6672;margin-top:2px">'+esc(w.curLabel)+' اللي خلصت وماتجددتش + كل اللي بينتهي في '+esc(w.nextLabel)+' · تاريخ التقرير: '+fmt(w.today)+'</div>'+
+    '</div>'+
+    '<div style="font-size:11px;margin-bottom:6px">عدد الحالات: <b>'+rows.length+'</b> — منتهي: <b style="color:#B3261E">'+late+'</b> — لسه بينتهي: <b>'+ (rows.length-late) +'</b></div>'+
+    '<table style="width:100%;border-collapse:collapse;table-layout:fixed">'+
+      '<colgroup><col style="width:4%"><col style="width:25%"><col style="width:15%"><col style="width:14%"><col style="width:10%"><col style="width:11%"><col style="width:6%"><col style="width:9%"><col style="width:6%"></colgroup>'+
+      '<thead>'+head+'</thead><tbody>'+body+'</tbody></table>'+
+    '<div style="font-size:9.5px;color:#5A6672;margin-top:6px;text-align:center">الأيام: بالسالب = متأخر · الجلسات = إجمالي الجلسات المسجّلة للمريض</div>'+
+  '</div>';
+}
+function expiringXlsx(){
+  if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
+  const rows = expiringRows();
+  if(!rows.length){ alert('مفيش حالات في التقرير'); return; }
+  const w = expiringWindow();
+  const aoa = [
+    [scell((S.settings.header2 || 'مستشفى النوبارية المركزي') + ' — قرارات منتهية وقرب تنتهي')],
+    [scell('قرارات ' + w.curLabel + ' اللي خلصت وماتجددتش + كل اللي بينتهي في ' + w.nextLabel + ' — تاريخ التقرير: ' + fmt(w.today) + ' — عدد الحالات: ' + rows.length)],
+    ['م','الاسم','الرقم القومي','رقم الملف','رقم القرار','انتهاء القرار','الحالة','الأيام (سالب = متأخر)','عدد الجلسات','الشهر'].map(scell)
+  ];
+  rows.forEach((r,i) => {
+    aoa.push([i+1, scell(r.name), scell(r.nid), scell(r.file), scell(r.dec), fmt(r.end), scell(r.label), r.days, r.sess, scell(r.thisMonth ? w.curLabel : w.nextLabel)]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [5,30,17,14,15,13,15,12,11,14].map(x => ({wch:x}));
+  ws['!merges'] = [{ s:{r:0,c:0}, e:{r:0,c:9} }, { s:{r:1,c:0}, e:{r:1,c:9} }];
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views:[{ RTL:true }] };
+  XLSX.utils.book_append_sheet(wb, ws, 'قرارات منتهية');
+  window.__fitExtra = [{ name:'قرارات منتهية', lastRow: aoa.length, lastCol:'J', orientation:'landscape' }];
+  xlsxSaveWithPickers(wb, 'قرارات منتهية وقرب تنتهي.xlsx');
+}
+async function expiringPdf(){
+  const rows = expiringRows();
+  if(!rows.length){ alert('مفيش حالات في التقرير'); return; }
+  if(typeof html2canvas === 'undefined' || !window.jspdf){ window.print(); return; }
+  showToast('بجهّز الـPDF…');
+  const el = document.getElementById('printArea');
+  const prev = el.getAttribute('style') || '';
+  document.body.classList.add('preview-print');
+  el.setAttribute('style', prev + ';position:fixed;left:-10000px;top:0;display:block;width:1000px;background:#fff;padding:14px');
+  el.innerHTML = expiringTableHtml();
+  let cv;
+  try{
+    cv = await html2canvas(el, { scale:1.7, backgroundColor:'#ffffff', logging:false, windowWidth:1000 });
+  }catch(e){
+    el.setAttribute('style', prev); el.innerHTML = '';
+    document.body.classList.remove('preview-print');
+    alert('حصلت مشكلة في تجهيز الـPDF: ' + ((e && e.message) || e));
+    return;
+  }
+  el.setAttribute('style', prev);
+  el.innerHTML = '';
+  document.body.classList.remove('preview-print');
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
+  const pw = 210, ph = 297, m = 7, imgW = pw - m*2, maxH = ph - m*2;
+  const imgH = cv.height * imgW / cv.width;
+  if(imgH <= maxH){
+    pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', m, m + (maxH - imgH)/2, imgW, imgH);
+  } else {
+    const pageHpx = Math.floor(cv.height * maxH / imgH);
+    let off = 0, first = true;
+    while(off < cv.height){
+      const h = Math.min(pageHpx, cv.height - off);
+      const c2 = document.createElement('canvas');
+      c2.width = cv.width; c2.height = h;
+      const ctx = c2.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c2.width, c2.height);
+      ctx.drawImage(cv, 0, off, cv.width, h, 0, 0, cv.width, h);
+      if(!first) pdf.addPage();
+      first = false;
+      pdf.addImage(c2.toDataURL('image/jpeg', 0.92), 'JPEG', m, m, imgW, h * imgW / cv.width);
+      off += h;
+    }
+  }
+  await saveBytes(pdf.output('blob'), 'قرارات منتهية وقرب تنتهي.pdf', 'application/pdf');
 }
 function viewPatients(){
   const list = filteredPatients();
@@ -1518,8 +1622,9 @@ function ksStylesPatch(stylesXml){
   }
   return { xml: out, base: nXfs };
 }
-function ksPageSetup(sheetXml, lastRow){
+function ksPageSetup(sheetXml, lastRow, orient){
   const area = 'A1:D' + (lastRow || 29);
+  const ori = orient || 'portrait';
   let xml = sheetXml;
   if(xml.indexOf('<sheetPr') < 0){
     xml = xml.replace(/(<worksheet[^>]*>)/, '$1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>');
@@ -1528,14 +1633,16 @@ function ksPageSetup(sheetXml, lastRow){
   }
   const block = '<printOptions horizontalCentered="1"/>'+
     '<pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>'+
-    '<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1" horizontalDpi="300" verticalDpi="300"/>';
+    '<pageSetup paperSize="9" orientation="'+ori+'" fitToWidth="1" fitToHeight="1" horizontalDpi="300" verticalDpi="300"/>';
   if(xml.indexOf('<ignoredErrors') >= 0) xml = xml.replace('<ignoredErrors', block + '<ignoredErrors');
   else xml = xml.replace('</worksheet>', block + '</worksheet>');
   xml = xml.replace(/(<dimension ref="[^"]*"\/>)/, '$1');
   return xml;
 }
-function ksAddPrintArea(workbookXml, sheetIndex, lastRow){
-  const name = '<definedName name="_xlnm.Print_Area" localSheetId="'+sheetIndex+'">&apos;كشف حساب&apos;!$A$1:$D$'+(lastRow || 29)+'</definedName>';
+function ksAddPrintArea(workbookXml, sheetIndex, lastRow, sheetName, lastCol){
+  const nm = sheetName || 'كشف حساب';
+  const col = lastCol || 'D';
+  const name = '<definedName name="_xlnm.Print_Area" localSheetId="'+sheetIndex+'">&apos;'+nm+'&apos;!$A$1:$'+col+'$'+(lastRow || 29)+'</definedName>';
   if(workbookXml.indexOf('_xlnm.Print_Area') >= 0) return workbookXml;
   if(workbookXml.indexOf('</definedNames>') >= 0) return workbookXml.replace('</definedNames>', name + '</definedNames>');
   return workbookXml.replace('</sheets>', '</sheets><definedNames>' + name + '</definedNames>');
@@ -1577,8 +1684,11 @@ function buildXlsxBytes(wb, listRef){
         stylesXml = patchedStyles.xml;
         styleBase = patchedStyles.base;
       }
+      const fitExtra = window.__fitExtra || [];
       Object.keys(map).forEach(n => {
         let data = zipRawData(u8, map[n]);
+        const exFit = fitExtra.find(x => n === 'xl/worksheets/sheet' + ((wb.SheetNames || []).indexOf(x.name) + 1) + '.xml');
+        if(exFit && n !== key) data = enc.encode(ksPageSetup(dec.decode(data), exFit.lastRow));
         if(n === key){
           let xml = dec.decode(data);
           if(styleMap.length) xml = ksApplyStyles(xml, styleMap, styleBase);
@@ -1598,10 +1708,33 @@ function buildXlsxBytes(wb, listRef){
       bytes = ks3zip(files);
     }
   }catch(e){ window.__xlErr = String((e && e.message) || e); }
+  /* شيتات إضافية عايزينها تتطبع في صفحة واحدة */
+  try{
+    const fitExtra = window.__fitExtra || [];
+    if(fitExtra.length){
+      const u8b = new Uint8Array(bytes);
+      const mapB = zipEntries(u8b);
+      const decB = new TextDecoder('utf-8'), encB = new TextEncoder();
+      const files = [];
+      Object.keys(mapB).forEach(n => {
+        let data = zipRawData(u8b, mapB[n]);
+        const exFit = fitExtra.find(x => n === 'xl/worksheets/sheet' + ((wb.SheetNames || []).indexOf(x.name) + 1) + '.xml');
+        if(exFit) data = encB.encode(ksPageSetup(decB.decode(data), exFit.lastRow, exFit.orientation));
+        else if(n === 'xl/workbook.xml'){
+          let wx = decB.decode(data);
+          fitExtra.forEach(x => { wx = ksAddPrintArea(wx, (wb.SheetNames || []).indexOf(x.name), x.lastRow, x.name, x.lastCol || 'J'); });
+          data = encB.encode(wx);
+        }
+        files.push({ name:n, data:data });
+      });
+      bytes = ks3zip(files);
+    }
+  }catch(e){ window.__xlErr = String((e && e.message) || e); }
   return bytes;
 }
 function xlsxSaveWithPickers(wb, fname, listRef){
   const bytes = buildXlsxBytes(wb, listRef);
+  window.__fitExtra = null;
   if(!bytes) return;
   saveBytes(bytes, fname, XLSX_MIME);
 }
@@ -1821,6 +1954,8 @@ document.addEventListener('click', e => {
   else if(a==='closeModal'){ closeModal(); }
   else if(a==='savePending'){ savePending(); }
   else if(a==='saveBothOne'){ saveBothOne(+el.dataset.i); }
+  else if(a==='expiringXlsx'){ expiringXlsx(); }
+  else if(a==='expiringPdf'){ expiringPdf(); }
   else if(a==='ksGoPick'){ closeModal(); ui.ksNid = ''; ui.ksQ = ''; go('ks'); }
   else if(a==='ksSkipAndSave'){ window.__skipKs = 1; closeModal(); exportEverything(); }
   else if(a==='saveOpen'){ saveOpen(); }
