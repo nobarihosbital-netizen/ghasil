@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 52;
+const APP_VERSION = 53;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -180,6 +180,10 @@ function fileMonthStats(y, m){
     if(n > 0){ patients++; sessions += n; }
   });
   return { patients, sessions };
+}
+function monthCount(nid, y, m){
+  const d = sessionsOf(nid, y, m).length;
+  return d || monthlyFromFile(nid, y, m);
 }
 function fileMonthList(y, m){ return S.patients.filter(p => monthlyFromFile(p.nid, y, m) > 0); }
 function statement(nid, y, m){
@@ -403,7 +407,7 @@ function viewMonthly(){
   const y = ui.mY, m = ui.mM;
   const fstat = fileMonthStats(y, m);
   const list = activeInMonth(y, m);
-  const total = list.reduce((a,p) => a + sessionsOf(p.nid, y, m).length, 0);
+  const total = list.reduce((a,p) => a + monthCount(p.nid, y, m), 0);
   const rows = list.map(p => {
     const days = sessionsOf(p.nid, y, m);
     const cells = [];
@@ -417,7 +421,7 @@ function viewMonthly(){
         '<div style="font-size:11px;color:#5A6672">'+esc(p.nid)+(monthlyFromFile(p.nid,y,m)?' · من الملف: '+monthlyFromFile(p.nid,y,m)+' جلسة':'')+'</div></div>'+
         '<div style="display:flex;align-items:center;gap:6px;white-space:nowrap">'+
           '<button class="btn ghost sm" data-act="quickDays" data-nid="'+esc(p.nid)+'">✎ الأيام</button>'+
-          '<div style="font-size:13px;font-weight:800;color:#1F4E5F">'+days.length+' جلسة</div>'+
+          '<div style="font-size:13px;font-weight:800;color:#1F4E5F">'+monthCount(p.nid, y, m)+' جلسة</div>'+
         '</div>'+
       '</div>'+
       '<div class="slots" style="margin-top:7px">'+cells.join('')+'</div>'+
@@ -1228,10 +1232,10 @@ function buildPrint(mode){
     return '<tr><td>'+(i+1)+'</td><td>'+esc(p.nid)+'</td><td style="text-align:right">'+esc(p.name)+'</td>'+
       '<td>'+MONTHS[m-1]+'</td><td>'+y+'</td>'+
       Array.from({length:15},(_,k)=>'<td>'+(days[k]||'')+'</td>').join('')+
-      '<td>'+(uptoTotal ? '' : '<b>'+days.length+'</b>')+'</td>'+(uptoTotal ? '' : '<td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</td>')+'</tr>';
+      '<td>'+(uptoTotal ? '' : '<b>'+monthCount(p.nid, y, m)+'</b>')+'</td>'+(uptoTotal ? '' : '<td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</td>')+'</tr>';
   });
   const body = rowArr.join('');
-  const total = list.reduce((a,p)=>a+sessionsOf(p.nid,y,m).length,0);
+  const total = list.reduce((a,p)=>a+monthCount(p.nid,y,m),0);
   const foot = '<tr><td colspan="5"><b>الإجمالي الكلي</b></td>'+Array.from({length:15},()=>'<td></td>').join('')+
     '<td>'+(uptoTotal ? '' : '<b>'+total+'</b>')+'</td>'+(uptoTotal ? '' : '<td colspan="2"></td>')+'</tr>';
   const widths = uptoTotal
@@ -1797,6 +1801,79 @@ function slowSessionsParse(buf){
   const rows = XLSX.utils.sheet_to_json(wb.Sheets[shName], { header:1, raw:true, defval:null, blankrows:true });
   return { sheetName: shName, rows: rows };
 }
+function monthIdxFromName(t){
+  const q = String(t || '').replace(/\s+/g,'');
+  for(let i=0;i<MONTHS.length;i++){ if(q.indexOf(MONTHS[i]) >= 0) return i + 1; }
+  return 0;
+}
+/* ملف «بيان الشهر» اللي بيتطبع من التطبيق: بياخد الإجمالي (والأيام لو موجودة) ويحطهم في الشهر */
+function importMonthStatement(buf){
+  let wb;
+  try{ wb = XLSX.read(buf, { type:'array', cellDates:true, dense:true }); }catch(e){ return false; }
+  const nrm = n => String(n).replace(/\s+/g,'');
+  for(let si=0; si<wb.SheetNames.length; si++){
+    const rows = sheetRows(wb.Sheets[wb.SheetNames[si]]);
+    let hr = -1, cols = null;
+    for(let i=0; i<Math.min(rows.length, 20); i++){
+      const r = rows[i] || [];
+      const heads = r.map(v => nrm(txt(v)));
+      const iNid = heads.indexOf('الرقمالقومي');
+      const iTot = heads.indexOf('الإجمالي');
+      const iYear = heads.indexOf('السنة');
+      if(iNid >= 0 && iTot >= 0 && iYear >= 0){
+        cols = { nid:iNid, total:iTot, year:iYear,
+                 name: heads.indexOf('الاسم'), month: heads.indexOf('الشهر') };
+        hr = i; break;
+      }
+    }
+    if(hr < 0 || !cols) continue;
+    // أعمدة الأيام: عناوينها أرقام 1..15
+    const hdr = rows[hr] || [];
+    const dayCols = [];
+    hdr.forEach((v, i) => { const t = nrm(txt(v)); if(/^\d{1,2}$/.test(t) && +t >= 1 && +t <= 31) dayCols.push({ i:i, d:+t }); });
+    // الشهر/السنة من عنوان الشيت لو الخانات فاضية
+    let sheetY = 0, sheetM = 0;
+    for(let i=0;i<hr;i++){
+      const line = (rows[i]||[]).map(txt).join(' ');
+      const mm = monthIdxFromName(line);
+      const yy = (line.match(/20\d{2}/) || [])[0];
+      if(mm && yy){ sheetM = mm; sheetY = +yy; break; }
+    }
+    let rowsIn = 0, withDays = 0, withTotal = 0, tot = 0, unknown = 0;
+    for(let i=hr+1; i<rows.length; i++){
+      const r = rows[i] || [];
+      const nid = code(r[cols.nid]);
+      const k = normNid(nid);
+      if(k.length !== 14) continue;
+      const nameCell = cols.name >= 0 ? txt(r[cols.name]) : '';
+      if(!nameCell && !nid) continue;
+      const y = (cols.year >= 0 && +code(r[cols.year])) || sheetY;
+      const m = (cols.month >= 0 && monthIdxFromName(r[cols.month])) || sheetM;
+      if(!y || !m) continue;
+      const days = dayCols.map(dc => { const v = r[dc.i]; return (typeof v === 'number' && v > 0) ? dc.d : 0; }).filter(Boolean).sort((x,z)=>x-z);
+      const t = +code(r[cols.total]) || days.length;
+      if(!days.length && !t) continue;
+      rowsIn++;
+      if(days.length){ S.sessions[sessKey(nid, y, m)] = days; withDays++; }
+      if(t > 0){
+        S.msess = S.msess || {};
+        S.msess[nid] = Object.assign({}, S.msess[nid] || {});
+        S.msess[nid][mkey(y, m)] = t;
+        withTotal++; tot += t;
+      }
+      if(!S.patients.some(pp => normNid(pp.nid) === k)) unknown++;
+    }
+    if(!rowsIn) continue;
+    save(); render(); closeModal();
+    const mtxt = sheetM ? (MONTHS[sheetM-1] + ' ' + sheetY) : '';
+    alert('تم استيراد بيان الشهر' + (mtxt ? (' — ' + mtxt) : '') + '\n' +
+      rowsIn + ' مريض · ' + tot + ' جلسة\n' +
+      (withDays ? (withDays + ' مريض بأيام مسجلة') : 'الإجمالي بس (من غير أيام)') +
+      (unknown ? ('\n' + unknown + ' رقم مش موجود في تاب المرضى') : ''));
+    return true;
+  }
+  return false;
+}
 function applySessionsGrid(rows, shName){
   const norm = n => String(n).replace(/\s+/g,'');
   let hr = -1;
@@ -1848,6 +1925,7 @@ function applySessionsGrid(rows, shName){
     'اتضاف ' + added + ' مريض جديد، والباقي اتحدّث بالرقم القومي من غير تكرار.');
 }
 async function importSessionsWorkbook(buf){
+  if(importMonthStatement(buf)) return;
   let parsed = null;
   try{ parsed = await fastSessionsParse(buf); }
   catch(e){ parsed = null; }
@@ -1872,7 +1950,7 @@ function exportMonthlyExcel(){
   const y = ui.mY, m = ui.mM, list = monthPatients(y, m);
   if(!list.length){ alert('مفيش مرضى شغالين — مفيش بيان يطلع.'); return; }
   const monthTxt = MONTHS[m-1] + ' ' + y;
-  const total = list.reduce((a,p) => a + sessionsOf(p.nid, y, m).length, 0);
+  const total = list.reduce((a,p) => a + monthCount(p.nid, y, m), 0);
   const NC = 23;
   const lastCol = ks3col(NC);
   const rowsXml = [], merges = ['A1:'+lastCol+'1', 'A2:'+lastCol+'2'];
@@ -1890,7 +1968,7 @@ function exportMonthlyExcel(){
     const cells = [{ c:1, s:10, v:i+1, num:true }, { c:2, s:10, v:p.nid }, { c:3, s:9, v:p.name },
                    { c:4, s:10, v:MONTHS[m-1] }, { c:5, s:10, v:y, num:true }];
     for(let k=0;k<15;k++) cells.push({ c:6+k, s:10, v:(days[k] || ''), num:!!days[k] });
-    cells.push({ c:21, s:10, v:days.length, num:true });
+    cells.push({ c:21, s:10, v:monthCount(p.nid, y, m), num:true });
     cells.push({ c:22, s:9, v:'' });
     cells.push({ c:23, s:9, v:statement(p.nid, y, m).replace(/\n/g, ' — ') });
     put(5+i, cells);
