@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 75;
+const APP_VERSION = 76;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -653,7 +653,7 @@ const KS3_CSS = `
 .ks3-side .cap{background:#1B5E6E;color:#fff;font-size:13px;font-weight:900;padding:6px 10px;text-align:center}
 .ks3-side .row{padding:9px 12px;border-bottom:1px solid #CBDDE2}
 .ks3-side .row:last-child{border-bottom:0}
-.ks3-side .k{font-size:10.5px;color:#5A6672;font-weight:800;letter-spacing:.3px}
+.ks3-side .k{font-size:11.5px;color:#5A6672;font-weight:700;letter-spacing:0;line-height:1.5;white-space:normal;overflow:visible}
 .ks3-side .v{font-size:15px;font-weight:900;color:#12343F;line-height:1.3}
 .ks3-side .row.big .v{font-size:20px}
 .ks3-side .row.nid .v{font-size:18px;letter-spacing:1.2px;direction:ltr;text-align:center;font-variant-numeric:tabular-nums}
@@ -708,7 +708,7 @@ function ks3PageHtml(rows, p, st, nMonths, pageIdx, pageCount){
         '<div class="ks3-groups">'+tbl(g1)+(g2.length ? tbl(g2) : '')+'</div>'+
         '<div class="ks3-tot"><span class="t1">إجمالي عدد الجلسات عن الفترة</span><span class="t2">'+st.total+' جلسة</span></div>'+
       '</div></div>'+
-    '<div class="ks3-foot"><div>المختص</div><div>يعتمد مدير مستشفى</div></div>'+
+    '<div class="ks3-foot"><div>المختص</div><div>مدير الوحدة</div><div>يعتمد مدير مستشفى</div></div>'+
   '</div>';
 }
 function ks3Rows(){
