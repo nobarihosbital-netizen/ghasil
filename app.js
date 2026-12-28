@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -106,7 +106,7 @@ const TABS = [
   { id:'more',      ic:'☰',  l:'المزيد' }
 ];
 let route = 'patients';
-let ui = { pq:'', pfilter:'all', mY:new Date().getFullYear(), mM:new Date().getMonth()+1, sq:'', afilter:'all' };
+let ui = { pq:'', pfilter:'all', mY:new Date().getFullYear(), mM:new Date().getMonth()+1, sq:'', afilter:'all', pFrom:'', pTo:'', pDf:'end' };
 
 function saveNav(){
   try{ sessionStorage.setItem('ghasil_nav', JSON.stringify({ route: route, ui: ui, y: (window.scrollY||0) })); }catch(e){}
@@ -143,11 +143,36 @@ function render(){
 }
 
 /* ---------- patients ---------- */
+function dateFieldOf(p){
+  if(ui.pDf==='start') return p.start || '';
+  if(ui.pDf==='exit') return p.exitDate || '';
+  return p.end || '';
+}
+function dateFilterActive(){ return !!(ui.pFrom || ui.pTo); }
+function dateFilterLabel(){
+  const which = ui.pDf==='start' ? 'بداية القرار' : (ui.pDf==='exit' ? 'تاريخ الخروج' : 'انتهاء القرار');
+  const f = ui.pFrom ? fmt(ui.pFrom) : '', t = ui.pTo ? fmt(ui.pTo) : '';
+  let r = '';
+  if(f && t) r = 'من ' + f + ' إلى ' + t;
+  else if(f) r = 'من ' + f;
+  else if(t) r = 'حتى ' + t;
+  else return 'كل المرضى';
+  return r + ' (' + which + ')';
+}
 function filteredPatients(){
   const q = ui.pq.trim();
   let list = S.patients.slice();
   if(ui.pfilter==='active') list = list.filter(p => !p.exitReason);
   else if(ui.pfilter!=='all') list = list.filter(p => statusOf(p).k === ui.pfilter);
+  if(dateFilterActive()){
+    list = list.filter(p => {
+      const v = dateFieldOf(p);
+      if(!v) return false;
+      if(ui.pFrom && v < ui.pFrom) return false;
+      if(ui.pTo && v > ui.pTo) return false;
+      return true;
+    });
+  }
   if(q){
     list = list.filter(p => (p.name||'').includes(q) || (p.nid||'').includes(q) || (p.user||'').includes(q));
   }
@@ -172,6 +197,24 @@ function viewPatients(){
     kpi('منتهي', c('exp'), 'red')+kpi('خارج', c('exit'), 'grey')+
   '</div>'+
   '<div class="searchbar"><input type="text" id="pq" placeholder="ابحث بالاسم أو الرقم القومي أو اليوزر" value="'+esc(ui.pq)+'"></div>'+
+  '<div class="card" style="padding:10px;margin-bottom:10px">'+
+    '<div class="sub" style="margin:0 0 6px">فلترة بالتاريخ وتصدير القائمة</div>'+
+    '<div class="grid2">'+
+      '<div><label>من تاريخ</label><input type="date" id="p_from" value="'+esc(ui.pFrom)+'"></div>'+
+      '<div><label>إلى تاريخ</label><input type="date" id="p_to" value="'+esc(ui.pTo)+'"></div>'+
+    '</div>'+
+    '<label>الفلتر على</label><select id="p_df">'+
+      '<option value="end"'+(ui.pDf==='end'?' selected':'')+'>انتهاء القرار</option>'+
+      '<option value="start"'+(ui.pDf==='start'?' selected':'')+'>بداية القرار</option>'+
+      '<option value="exit"'+(ui.pDf==='exit'?' selected':'')+'>تاريخ الخروج</option>'+
+    '</select>'+
+    '<div class="btns" style="margin-top:8px">'+
+      '<button class="btn teal sm" data-act="listPdf">PDF للقائمة</button>'+
+      '<button class="btn sm" data-act="listExcel">إكسل للقائمة</button>'+
+      '<button class="btn ghost sm" data-act="clearDates">مسح التواريخ</button>'+
+    '</div>'+
+    (dateFilterActive() ? '<div class="sub" style="margin:8px 0 0">الفلتر: '+esc(dateFilterLabel())+' — <b>'+list.length+'</b> حالة</div>' : '')+
+  '</div>'+
   '<div class="btns" style="margin-bottom:10px">'+
     chip('all','الكل',ui.pfilter)+chip('active','شغالين',ui.pfilter)+chip('near','قرب ينتهي',ui.pfilter)+
     chip('exp','منتهي',ui.pfilter)+chip('exit','خارج',ui.pfilter)+
@@ -590,6 +633,9 @@ document.addEventListener('click', e => {
   else if(a==='importStmtXls'){ pickStatementXlsx(); }
   else if(a==='saveStmtImport'){ saveStmtImport(); }
   else if(a==='exportExcel'){ exportExcel(); }
+  else if(a==='listPdf'){ exportListPdf(); }
+  else if(a==='listExcel'){ exportListExcel(); }
+  else if(a==='clearDates'){ ui.pFrom = ''; ui.pTo = ''; render(); }
   else if(a==='backup'){ backup(); }
   else if(a==='restore'){ pickFile('restore'); }
   else if(a==='importXlsx'){ pickFile('xlsx'); }
@@ -611,6 +657,9 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   if(e.target.id==='mMonth'){ ui.mM = +e.target.value; render(); }
   if(e.target.id==='mYear'){ ui.mY = +e.target.value; render(); }
+  if(e.target.id==='p_from'){ ui.pFrom = e.target.value; render(); }
+  if(e.target.id==='p_to'){ ui.pTo = e.target.value; render(); }
+  if(e.target.id==='p_df'){ ui.pDf = e.target.value; render(); }
   if(e.target.id==='filePick'){ handleFile(e.target.files[0]); }
 });
 
@@ -751,6 +800,106 @@ async function exportMonthlyPdf(mode){
 /* ---------- excel export ---------- */
 function fcell(f){ return { t:'n', f:f }; }
 function scell(v){ return { t:'s', v: v==null ? '' : String(v) }; }
+function listFileBase(){
+  const which = ui.pDf==='start' ? 'بداية القرار' : (ui.pDf==='exit' ? 'تاريخ الخروج' : 'انتهاء القرار');
+  const f = ui.pFrom ? fmt(ui.pFrom).replace(/\//g,'-') : '', t = ui.pTo ? fmt(ui.pTo).replace(/\//g,'-') : '';
+  let r = 'كل المرضى';
+  if(f && t) r = 'من ' + f + ' إلى ' + t;
+  else if(f) r = 'من ' + f;
+  else if(t) r = 'حتى ' + t;
+  return 'قائمة المرضى - ' + r + ' - ' + which;
+}
+async function exportListPdf(){
+  const list = filteredPatients();
+  if(!list.length){ alert('مفيش حالات في الفلتر ده'); return; }
+  if(typeof html2canvas === 'undefined' || !window.jspdf){ window.print(); return; }
+  showToast('بجهّز الـPDF…');
+  const h1 = (S.settings.header1 || '').trim(), h2 = S.settings.header2 || '';
+  const title = 'قائمة المرضى — ' + dateFilterLabel();
+  const head = '<div class="pheadwrap"><div class="phead">'+(h1 ? '<div>'+esc(h1)+'</div>' : '')+'<div>'+esc(h2)+'</div></div>'+
+    '<div class="ptitle">'+esc(title)+'</div></div>';
+  const th = '<tr><th>م</th><th>الاسم</th><th>الرقم القومي</th><th>الجهة</th><th>بداية القرار</th><th>انتهاء القرار</th><th>الحالة</th></tr>';
+  const widths = [5, 27, 17, 14, 12, 12, 13];
+  const cols = '<colgroup>'+widths.map(w => '<col style="width:'+w+'%">').join('')+'</colgroup>';
+  const rowArr = list.map((p,i) => {
+    const st = statusOf(p);
+    return '<tr><td>'+(i+1)+'</td><td style="text-align:right">'+esc(p.name)+'</td><td>'+esc(p.nid)+'</td>'+
+      '<td style="text-align:right">'+esc(govOf(p.nid)||'—')+'</td>'+
+      '<td>'+(p.start?fmt(p.start):'')+'</td><td>'+(p.end?fmt(p.end):'')+'</td>'+
+      '<td>'+esc(st.label)+'</td></tr>';
+  });
+  const foot = '<tr><td colspan="7"><b>الإجمالي: '+list.length+' حالة</b></td></tr>';
+  const el = document.getElementById('printArea');
+  const prev = el.getAttribute('style') || '';
+  document.body.classList.add('preview-print');
+  el.setAttribute('style', prev + ';position:fixed;left:-10000px;top:0;display:block;width:1400px;background:#fff;padding:10px');
+  const h2c = o => html2canvas(o, { scale:1.7, backgroundColor:'#ffffff', logging:false, windowWidth:1400 });
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const ROWS_PER_PAGE = 25;
+  const chunks = [];
+  for(let i=0; i<rowArr.length; i+=ROWS_PER_PAGE) chunks.push(rowArr.slice(i, i+ROWS_PER_PAGE));
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
+  const pw = 297, ph = 210, m = 4, imgW = pw - m*2;
+  try{
+    for(let pi=0; pi<chunks.length; pi++){
+      const isLast = (pi === chunks.length - 1);
+      el.innerHTML = head + '<table class="tbl tall">'+cols+'<thead>'+th+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
+        (isLast ? '<tfoot>'+foot+'</tfoot>' : '')+'</table>';
+      await sleep(40);
+      const cv = await h2c(el);
+      let w2 = imgW, h2 = cv.height * imgW / cv.width;
+      if(h2 > ph - m*2){ w2 = imgW * (ph - m*2) / h2; h2 = ph - m*2; }
+      if(pi) pdf.addPage();
+      pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', m + (imgW - w2)/2, m, w2, h2);
+    }
+  }catch(e){
+    el.setAttribute('style', prev);
+    document.body.classList.remove('preview-print');
+    printMonthly();
+    return;
+  }
+  el.setAttribute('style', prev);
+  document.body.classList.remove('preview-print');
+  el.innerHTML = '';
+  const fname = listFileBase() + '.pdf';
+  const blob = pdf.output('blob');
+  try{
+    const file = new File([blob], fname, { type:'application/pdf' });
+    if(navigator.canShare && navigator.canShare({ files:[file] })){
+      await navigator.share({ files:[file], title: fname });
+      showToast('الـPDF جاهز — اختار «حفظ في الملفات»');
+      return;
+    }
+  }catch(e){
+    if(e && e.name === 'AbortError') return;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = fname;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  showToast('الـPDF نزل على الجهاز');
+}
+function exportListExcel(){
+  if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
+  const list = filteredPatients();
+  if(!list.length){ alert('مفيش حالات في الفلتر ده'); return; }
+  const aoa = [[scell('قائمة المرضى — ' + dateFilterLabel())],
+    ['م','الاسم','الرقم القومي','الجهة','بداية القرار','انتهاء القرار','الحالة','رقم القرار'].map(scell)];
+  list.forEach((p,i) => {
+    const st = statusOf(p);
+    aoa.push([i+1, scell(p.name), scell(p.nid), scell(govOf(p.nid)||''), p.start||'', p.end||'', scell(st.label), scell(p.dec||'')]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [5,30,17,16,12,12,12,14].map(w => ({wch:w}));
+  ws['!merges'] = [{ s:{r:0,c:0}, e:{r:0,c:7} }];
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views:[{ RTL:true }] };
+  XLSX.utils.book_append_sheet(wb, ws, 'قائمة المرضى');
+  XLSX.writeFile(wb, listFileBase() + '.xlsx');
+}
+
 function exportExcel(){
   if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
   const wb = XLSX.utils.book_new();
