@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 80;
+const APP_VERSION = 81;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -210,6 +210,15 @@ function statement(nid, y, m){
 function versionLabel(){ return 'الإصدار ' + String(APP_VERSION).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]); }
 
 /* ---------- modal ---------- */
+let __seenErrs = {};
+window.addEventListener('error', function(ev){
+  try{
+    const m = ev && ev.message ? String(ev.message) : '';
+    if(!m || __seenErrs[m]) return;
+    __seenErrs[m] = 1;
+    alert('خطأ غير متوقع: ' + m);
+  }catch(e){}
+});
 function openModal(html){ $('#modalBody').innerHTML = html; $('#modal').classList.remove('hidden'); }
 function closeModal(){ $('#modal').classList.add('hidden'); $('#modalBody').innerHTML = ''; }
 $('#modal').addEventListener('click', e => { if(e.target.id === 'modal') closeModal(); });
@@ -717,7 +726,7 @@ function ks3Rows(){
     return { label: MONTHS[mo.m-1] + ' ' + mo.y, n: n > 0 ? String(n) : '—' };
   });
 }
-let __pendingFile = null, __pendingName = '', __saveErr = '';
+let __pendingFile = null, __pendingName = '', __saveErr = '', __pendingUrl = '', __pendingSize = 0;
 function isIOS(){
   const ua = navigator.userAgent || '';
   return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -736,7 +745,7 @@ function makeFile(bytes, fname, mime){
 }
 async function shareFile(f){
   if(!navigator.share || !f) return 'fail';
-  try{ await navigator.share({ files:[f], title: f.name || __pendingName }); return 'ok'; }
+  try{ await navigator.share({ files:[f] }); return 'ok'; }
   catch(e){
     if(e && e.name === 'AbortError') return 'abort';
     __saveErr = saveErrText(e);
@@ -744,16 +753,27 @@ async function shareFile(f){
   }
 }
 function saveModal(fname){
+  if(__pendingFile && !__pendingUrl){
+    try{ __pendingUrl = URL.createObjectURL(__pendingFile); }catch(e){ __pendingUrl = ''; }
+  }
   openModal('<h3 style="margin:0 0 6px">الملف جاهز</h3>'+
-    '<div class="sub" style="word-break:break-word">'+esc(fname)+'</div>'+
+    '<div class="sub" style="word-break:break-word">'+esc(fname)+(__pendingSize ? ' — ' + Math.round(__pendingSize/1024) + ' ك.ب' : '')+'</div>'+
     '<button class="btn teal" data-act="savePending" style="width:100%;margin-top:12px">حفظ الملف</button>'+
+    (isIOS() && __pendingUrl ? '<button class="btn ghost" data-act="saveOpen" style="width:100%;margin-top:8px">فتح الملف وحفظه من هناك</button>' : '')+
     '<div class="sub" style="margin-top:8px;text-align:center">على الآيفون: «حفظ في الملفات» ← «التنزيلات». لو سأل: اختار «استبدال».</div>'+
     ((__saveErr || window.__xlErr) ? '<div class="sub" style="margin-top:6px;text-align:center;color:#B3261E">'+esc([__saveErr, window.__xlErr ? ('xlsx: '+window.__xlErr) : ''].filter(Boolean).join(' · '))+'</div>' : '')+
     '<div style="margin-top:8px"><button class="btn ghost sm" data-act="closeModal" style="width:100%">إلغاء</button></div>');
 }
-async function saveBytes(bytes, fname, mime){
+function saveOpen(){
+  if(!__pendingUrl) return;
+  try{ window.open(__pendingUrl, '_blank'); }catch(e){}
+}
+function saveBytes(bytes, fname, mime){ return saveBytesAsync(bytes, fname, mime); }
+async function saveBytesAsync(bytes, fname, mime){
   __saveErr = '';
   __pendingName = fname;
+  __pendingUrl = '';
+  try{ __pendingSize = (bytes && bytes.byteLength) || (bytes && bytes.size) || 0; }catch(e){ __pendingSize = 0; }
   __pendingFile = makeFile(bytes, fname, mime);
   let r = await shareFile(__pendingFile);
   if(r === 'ok'){ showToast('تم — لو سأل: اختار «استبدال»'); return; }
@@ -1678,6 +1698,7 @@ document.addEventListener('click', e => {
   }
   else if(a==='closeModal'){ closeModal(); }
   else if(a==='savePending'){ savePending(); }
+  else if(a==='saveOpen'){ saveOpen(); }
   else if(a==='pfilter'){ ui.pfilter = el.dataset.f; render(); }
   else if(a==='afilter'){ ui.afilter = el.dataset.f; render(); }
   else if(a==='archiveEdit'){ archiveForm(+el.dataset.i); }
@@ -1981,6 +2002,10 @@ function exportListExcel(){
 
 function exportExcel(){
   if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
+  try{ exportExcelInner(); }
+  catch(e){ alert('مشكلة في تصدير الإكسل: ' + ((e && e.message) || e)); }
+}
+function exportExcelInner(){
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views:[{ RTL:true }], CalcPr:{ fullCalcOnLoad:true } };
 
