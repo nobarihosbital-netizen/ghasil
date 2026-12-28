@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 47;
+const APP_VERSION = 48;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -319,7 +319,8 @@ function viewCurrent(){
     '<div class="sub" style="margin:4px 0 0">اللي في ملف المرضى اللي بيغسلوا — '+esc(at)+'</div>'+
   '</div>'+
   '<div class="btns" style="margin-bottom:10px">'+
-    '<label class="btn teal sm filelabel">📥 رفع ملف المرضى الحاليين (إكسل)'+
+    '<button class="btn teal sm" data-act="new">+ مريض جديد</button>'+
+    '<label class="btn ghost sm filelabel">📥 رفع ملف المرضى الحاليين (إكسل)'+
       '<input type="file" class="fileinput" data-mode="cur" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
     '</label>'+
   '</div>'+
@@ -383,8 +384,11 @@ function savePatient(id){
   if(!obj.exitReason){ obj.exitDate = ''; }
   if(id){
     const p = S.patients.find(x => x.id === +id); Object.assign(p, obj);
+    if(route === 'current') p.cur = true;
   } else {
-    obj.id = nextId(); S.patients.push(obj);
+    obj.id = nextId();
+    if(route === 'current') obj.cur = true;
+    S.patients.push(obj);
   }
   syncGov(oldNid, nid, gv, name);
   save(); closeModal(); render();
