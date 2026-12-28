@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 94;
+const APP_VERSION = 95;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -325,42 +325,21 @@ function expiringWindow(){
 }
 function expiringRows(){
   const w = expiringWindow();
-  const seen = {}, out = [];
-  const addRow = (o) => {
-    const key = String(o.nid || '') + '|' + o.end;
-    if(seen[key]) return;
-    seen[key] = 1;
-    const days = Math.round((new Date(o.end + 'T00:00:00') - new Date(w.today + 'T00:00:00')) / 86400000);
+  const out = [];
+  /* المصدر: تاب «مرضى حالين» بس — مش شيت التجديد ولا الأرشيف */
+  currentPatients().forEach(p => {
+    if(!p.end) return;
+    if(p.end < w.curStart || p.end > w.nextEnd) return;
+    const days = Math.round((new Date(p.end + 'T00:00:00') - new Date(w.today + 'T00:00:00')) / 86400000);
     let label, cls;
     if(days < 0){ label = 'منتهي'; cls = 'p-exp'; }
     else if(days === 0){ label = 'ينتهي النهاردة'; cls = 'p-near'; }
     else { label = 'قرب ينتهي'; cls = 'p-near'; }
     out.push({
-      p: o.p || null, name: o.name, nid: o.nid, end: o.end, days: days,
-      thisMonth: o.end <= w.curEnd, label: label, cls: cls,
-      file: o.file || '', dec: o.dec || '', sess: o.sess || 0, inRenew: !!o.inRenew
+      p: p, name: p.name, nid: p.nid, end: p.end, days: days,
+      thisMonth: p.end <= w.curEnd, label: label, cls: cls,
+      file: p.sysCode || p.user || '', dec: p.dec || '', sess: totalSessions(p.nid), inRenew: false
     });
-  };
-  /* ١) حالات شيت التجديد: قرارها خلص وماتجددتش */
-  (S.renew || []).forEach(r => {
-    if(!r.end) return;
-    if(r.end < w.curStart || r.end > w.nextEnd) return;
-    const p = (S.patients || []).find(x => String(x.nid) === String(r.nid)) || null;
-    if(p && p.exitReason) return;
-    addRow({ p:p, name: r.name, nid: r.nid, end: r.end,
-      file: p ? (p.sysCode || p.user || '') : '', dec: r.dec || (p ? p.dec : ''),
-      sess: totalSessions(r.nid), inRenew: true });
-  });
-  /* ٢) المرضى الحاليين */
-  const inRenew = {};
-  (S.renew || []).forEach(r => { if(r.nid) inRenew[String(r.nid)] = 1; });
-  (S.patients || []).forEach(p => {
-    if(p.exitReason) return;
-    if(!p.end) return;
-    if(p.end < w.curStart || p.end > w.nextEnd) return;
-    if(inRenew[String(p.nid)]) return;               /* ظاهر خلاص من ملف التجديد */
-    addRow({ p:p, name: p.name, nid: p.nid, end: p.end,
-      file: p.sysCode || p.user || '', dec: p.dec || '', sess: totalSessions(p.nid), inRenew: false });
   });
   out.sort((a,b) => (a.end < b.end ? -1 : (a.end > b.end ? 1 : 0)));
   return out;
@@ -382,7 +361,7 @@ function viewExpiring(){
         '<div class="meta">جلسات مسجّلة: <b>'+r.sess+'</b> · '+(r.thisMonth ? w.curLabel : w.nextLabel)+(r.inRenew ? ' · في ملف التجديد' : '')+'</div></div>'+
       '<div class="side"><span class="pill '+r.cls+'">'+r.label+'</span></div></div>').join('');
   return '<h2>قرارات منتهية وقرب تنتهي</h2>'+
-    '<div class="sub">قرارات '+esc(w.curLabel)+' اللي خلصت وماتجددتش + كل اللي بينتهي في '+esc(w.nextLabel)+' لحد آخر الشهر — مرتبة بتاريخ الانتهاء</div>'+
+    '<div class="sub">من تاب «مرضى حالين» بس: قرارات '+esc(w.curLabel)+' اللي خلصت وماتجددتش + كل اللي بينتهي في '+esc(w.nextLabel)+' لحد آخر الشهر — مرتبة بتاريخ الانتهاء</div>'+
     '<div class="btns" style="margin-bottom:10px">'+
       '<button class="btn teal sm" data-act="expiringXlsx">📊 تصدير إكسل</button>'+
       '<button class="btn ghost sm" data-act="expiringPdf">🖨️ تصدير PDF للطباعة</button>'+
@@ -419,7 +398,7 @@ function expiringTableHtml(){
     '<div style="border-bottom:2px solid #1B5E6E;padding-bottom:6px;margin-bottom:8px;text-align:center">'+
       '<div style="font-size:17px;font-weight:900">'+esc(h2)+'</div>'+
       '<div style="font-size:13px;font-weight:800;margin-top:2px">قرارات منتهية وقرب تنتهي</div>'+
-      '<div style="font-size:11px;color:#5A6672;margin-top:2px">'+esc(w.curLabel)+' اللي خلصت وماتجددتش + كل اللي بينتهي في '+esc(w.nextLabel)+' · تاريخ التقرير: '+fmt(w.today)+'</div>'+
+      '<div style="font-size:11px;color:#5A6672;margin-top:2px">من مرضى حالين: '+esc(w.curLabel)+' اللي خلصت وماتجددتش + كل اللي بينتهي في '+esc(w.nextLabel)+' · تاريخ التقرير: '+fmt(w.today)+'</div>'+
     '</div>'+
     '<div style="font-size:11px;margin-bottom:6px">عدد الحالات: <b>'+rows.length+'</b> — منتهي: <b style="color:#B3261E">'+late+'</b> — لسه بينتهي: <b>'+ (rows.length-late) +'</b></div>'+
     '<table style="width:100%;border-collapse:collapse;table-layout:fixed">'+
@@ -435,7 +414,7 @@ function expiringXlsx(){
   const w = expiringWindow();
   const aoa = [
     [scell((S.settings.header2 || 'مستشفى النوبارية المركزي') + ' — قرارات منتهية وقرب تنتهي')],
-    [scell('قرارات ' + w.curLabel + ' اللي خلصت وماتجددتش + كل اللي بينتهي في ' + w.nextLabel + ' — تاريخ التقرير: ' + fmt(w.today) + ' — عدد الحالات: ' + rows.length)],
+    [scell('من مرضى حالين: قرارات ' + w.curLabel + ' اللي خلصت وماتجددتش + كل اللي بينتهي في ' + w.nextLabel + ' — تاريخ التقرير: ' + fmt(w.today) + ' — عدد الحالات: ' + rows.length)],
     ['م','الاسم','الرقم القومي','رقم الملف','رقم القرار','انتهاء القرار','الحالة','الأيام (سالب = متأخر)','عدد الجلسات','الشهر'].map(scell)
   ];
   rows.forEach((r,i) => {
