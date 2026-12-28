@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 37;
+const APP_VERSION = 38;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -484,27 +484,32 @@ function ksTotal(){
   return { total: total, monthsWith: monthsWith, months: ms.length };
 }
 function viewKS(){
+  const q = (ui.ksQ || '').trim();
+  const qd = q.replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
   const p = S.patients.find(x => x.nid === ui.ksNid);
-  const q = ui.ksQ.trim();
-  let pick = '';
-  if(!p){
-    let list = S.patients;
-    if(q) list = list.filter(x => (x.name||'').includes(q) || (x.nid||'').includes(q));
-    pick = '<div class="searchbar"><input type="text" id="ks_q" placeholder="ابحث بالاسم أو الرقم القومي واختار المريض" value="'+esc(ui.ksQ)+'"></div>'+
-      (list.slice(0,40).map(x => '<div class="rowline" data-act="ksPick" data-nid="'+esc(x.nid)+'">'+
-        '<div style="min-width:0"><div class="nm">'+esc(x.name)+'</div><div class="meta">'+esc(x.nid)+(govOf(x.nid)?' · '+esc(govOf(x.nid)):'')+'</div></div>'+
-        '<div class="side">›</div></div>').join('') || '<div class="empty">مفيش نتائج</div>')+
-      (q ? '' : '<div class="sub" style="text-align:center;margin-top:8px">أو اكتب اسم/رقم قومي فوق</div>');
-  } else {
-    const st = ksTotal();
-    pick = '<div class="card" style="padding:10px">'+
-      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'+
+  const st = p ? ksTotal() : null;
+  let out = '<h2>كشف حساب</h2><div class="sub">بحث بالرقم القومي، تحديد الفترة، وتصدير PDF أو إكسل</div>';
+  out += '<div class="card" style="padding:10px">'+
+    '<label>الرقم القومي</label>'+
+    '<input type="text" id="ks_q" inputmode="numeric" placeholder="اكتب الرقم كامل أو جزء منه (أو الاسم)" value="'+esc(ui.ksQ)+'">';
+  if(p){
+    out += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px">'+
         '<div style="min-width:0"><div style="font-weight:700;font-size:14px">'+esc(p.name)+'</div>'+
         '<div style="font-size:11.5px;color:#5A6672">'+esc(p.nid)+(govOf(p.nid)?' · '+esc(govOf(p.nid)):'')+'</div></div>'+
         '<button class="btn ghost sm" data-act="ksClear">تغيير</button>'+
+      '</div>';
+  } else {
+    let list = S.patients;
+    if(qd || q) list = list.filter(x => (qd && (x.nid||'').indexOf(qd) >= 0) || (q && (x.name||'').indexOf(q) >= 0));
+    out += '<div style="margin-top:8px">'+
+      (list.slice(0,30).map(x => '<div class="rowline" data-act="ksPick" data-nid="'+esc(x.nid)+'">'+
+        '<div style="min-width:0"><div class="nm">'+esc(x.name)+'</div><div class="meta">'+esc(x.nid)+(govOf(x.nid)?' · '+esc(govOf(x.nid)):'')+'</div></div>'+
+        '<div class="side">›</div></div>').join('') || '<div class="empty">مفيش نتائج — جرّب جزء من الرقم</div>')+
       '</div>'+
-    '</div>'+
-    '<div class="card" style="padding:10px;margin-top:10px">'+
+      (q ? '' : '<div class="sub" style="text-align:center;margin-top:6px">اكتب الرقم القومي فوق واختار المريض من القائمة</div>');
+  }
+  out += '</div>';
+  out += '<div class="card" style="padding:10px;margin-top:10px">'+
       '<div class="sub" style="margin:0 0 6px">الفترة</div>'+
       '<div class="grid2">'+
         '<div><label>من شهر</label><select id="ks_fm">'+MONTHS.map((mm,i)=>'<option value="'+(i+1)+'"'+(i+1===ui.ksFM?' selected':'')+'>'+mm+'</option>').join('')+'</select></div>'+
@@ -514,42 +519,287 @@ function viewKS(){
         '<div><label>إلى شهر</label><select id="ks_tm">'+MONTHS.map((mm,i)=>'<option value="'+(i+1)+'"'+(i+1===ui.ksTM?' selected':'')+'>'+mm+'</option>').join('')+'</select></div>'+
         '<div><label>سنة</label><select id="ks_ty">'+yearOptions(ui.ksTY)+'</select></div>'+
       '</div>'+
-      '<div style="margin-top:8px;font-size:12.5px;color:#1F4E5F">'+
-        'الفترة: <b>'+st.months+'</b> شهر · فيها جلسات في <b>'+st.monthsWith+'</b> شهر · إجمالي <b>'+st.total+'</b> جلسة</div>'+
+      (st ? '<div style="margin-top:8px;font-size:12.5px;color:#1F4E5F">'+
+        'الفترة: <b>'+st.months+'</b> شهر · فيها جلسات في <b>'+st.monthsWith+'</b> شهر · إجمالي <b>'+st.total+'</b> جلسة</div>' : '')+
       '<div class="btns" style="margin-top:8px">'+
-        '<button class="btn teal sm" data-act="ksPdf">كشف PDF</button>'+
-        '<button class="btn sm" data-act="ksXls">كشف إكسل</button>'+
+        '<button class="btn teal sm" data-act="ksPdf"'+(p?'':' disabled style="opacity:.45"')+'>كشف PDF</button>'+
+        '<button class="btn sm" data-act="ksXls"'+(p?'':' disabled style="opacity:.45"')+'>كشف إكسل</button>'+
       '</div>'+
+      (p ? '' : '<div class="sub" style="text-align:center;margin-top:8px">اختار المريض الأول عشان تصدّر</div>')+
     '</div>'+
-    (st.total ? '' : '<div class="sub" style="text-align:center;margin-top:10px">مفيش جلسات مسجّلة للمريض في الفترة دي</div>');
-  }
-  return '<h2>كشف حساب</h2><div class="sub">بيان جلسات لمريض واحد من فترة لفترة</div>'+pick;
+    (p && st && st.total === 0 ? '<div class="sub" style="text-align:center;margin-top:10px">مفيش جلسات مسجّلة للمريض في الفترة دي</div>' : '');
+  return out;
 }
 function ksFname(ext){
   const p = S.patients.find(x => x.nid === ui.ksNid);
   const nm = (p ? p.name : 'مريض').replace(/[\\/:*?"<>|]/g, ' ');
   return 'كشف حساب - ' + nm + ' - ' + MONTHS[ui.ksFM-1] + ' ' + ui.ksFY + ' إلى ' + MONTHS[ui.ksTM-1] + ' ' + ui.ksTY + '.' + ext;
 }
+/* ===== كشف حساب — نموذج «تقرير طبي» (نموذج ٣) ===== */
+const KS3_CSS = `
+.ks3p{width:1123px;min-height:794px;background:#fff;padding:26px 22px 14px;display:flex;flex-direction:column;
+  font-family:-apple-system,"Segoe UI","Cairo",Tahoma,Arial,sans-serif;color:#1B2A30;box-sizing:border-box;direction:rtl}
+.ks3p *{box-sizing:border-box}
+.ks3-hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #1B5E6E;padding-bottom:6px}
+.ks3-ttl{font-size:18px;font-weight:900;color:#12343F;line-height:1.2}
+.ks3-h1{font-size:12px;font-weight:800;color:#1B5E6E}
+.ks3-sub{font-size:11.5px;color:#5A6672;font-weight:700}
+.ks3-body{display:flex;gap:14px;margin-top:12px;flex:1;min-height:0}
+.ks3-side{width:318px;border:2px solid #1B5E6E;border-radius:10px;overflow:hidden;align-self:flex-start;background:#F6FAFB}
+.ks3-side .cap{background:#1B5E6E;color:#fff;font-size:13px;font-weight:900;padding:6px 10px;text-align:center}
+.ks3-side .row{padding:9px 12px;border-bottom:1px solid #CBDDE2}
+.ks3-side .row:last-child{border-bottom:0}
+.ks3-side .k{font-size:10.5px;color:#5A6672;font-weight:800;letter-spacing:.3px}
+.ks3-side .v{font-size:15px;font-weight:900;color:#12343F;line-height:1.3}
+.ks3-side .row.big .v{font-size:20px}
+.ks3-side .row.nid .v{font-size:18px;letter-spacing:1.2px;direction:ltr;text-align:center;font-variant-numeric:tabular-nums}
+.ks3-main{flex:1;display:flex;flex-direction:column;min-width:0}
+.ks3-main .cap{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:800;color:#12343F;margin-bottom:6px}
+.ks3-groups{display:flex;gap:12px}
+.ks3-groups table{width:100%;border-collapse:collapse;table-layout:fixed}
+.ks3-groups th{background:#E4EFF2;color:#12343F;font-size:11.5px;padding:6px 4px;border:1px solid #9FB8BF;font-weight:900}
+.ks3-groups td{border:1px solid #9FB8BF;padding:8px 5px;font-size:12.5px;text-align:center}
+.ks3-groups td.m{text-align:right;padding-right:8px}
+.ks3-groups td.n{font-weight:800;color:#12343F}
+.ks3-tot{margin-top:10px;border:2px solid #1B5E6E;border-radius:8px;display:flex;justify-content:space-between;align-items:center;padding:7px 14px;background:#F6FAFB}
+.ks3-tot .t1{font-size:13px;font-weight:800;color:#12343F}
+.ks3-tot .t2{font-size:23px;font-weight:900;color:#0F2B34}
+.ks3-foot{display:flex;justify-content:space-between;margin-top:8px}
+.ks3-foot div{width:32%;text-align:center;font-size:12px;font-weight:800;color:#12343F;border-top:1px dotted #1B5E6E;padding-top:4px}
+`;
+function ks3Css(){
+  if(document.getElementById('ks3css')) return;
+  const st = document.createElement('style'); st.id = 'ks3css'; st.textContent = KS3_CSS;
+  document.head.appendChild(st);
+}
+function ks3Date(){
+  const d = new Date();
+  const p = n => ('0'+n).slice(-2);
+  return p(d.getDate())+'/'+p(d.getMonth()+1)+'/'+d.getFullYear();
+}
+function ks3PageHtml(rows, p, st, nMonths, pageIdx, pageCount){
+  const h1 = (S.settings.header1 || '').trim();
+  const h2 = S.settings.header2 || 'مستشفى النوبارية المركزي';
+  const half = Math.ceil(rows.length/2);
+  const g1 = rows.slice(0, half), g2 = rows.slice(half);
+  const tbl = arr => '<table><thead><tr><th style="width:66%">الشهر</th><th>الجلسات</th></tr></thead><tbody>'+
+    arr.map(r => '<tr><td class="m">'+esc(r.label)+'</td><td class="n">'+r.n+'</td></tr>').join('')+'</tbody></table>';
+  const gv = govOf(p.nid);
+  const period = 'من '+MONTHS[ui.ksFM-1]+' '+ui.ksFY+'<br>إلى '+MONTHS[ui.ksTM-1]+' '+ui.ksTY;
+  const side = '<div class="ks3-side">'+
+      '<div class="cap">بيانات المريض</div>'+
+      '<div class="row big"><div class="k">الاسم</div><div class="v">'+esc(p.name)+'</div></div>'+
+      '<div class="row nid"><div class="k">الرقم القومي</div><div class="v">'+esc(p.nid)+'</div></div>'+
+      '<div class="row"><div class="k">الجهة</div><div class="v">'+esc(gv || '—')+'</div></div>'+
+      '<div class="row"><div class="k">الفترة</div><div class="v">'+period+'</div></div>'+
+      '<div class="row"><div class="k">عدد الشهور</div><div class="v">'+nMonths+' شهر</div></div>'+
+      '<div class="row"><div class="k">إجمالي الجلسات</div><div class="v" style="font-size:26px">'+st.total+'</div></div>'+
+    '</div>';
+  return '<div class="ks3p">'+
+    '<div class="ks3-hdr"><div>'+(h1 ? '<div class="ks3-h1">'+esc(h1)+'</div>' : '')+
+      '<div class="ks3-ttl">'+esc(h2)+'</div><div class="ks3-sub">وحدة الغسيل الكلوي — تقرير جلسات</div></div>'+
+      '<div class="ks3-sub">تاريخ الطباعة: '+ks3Date()+(pageCount > 1 ? ' · صفحة '+(pageIdx+1)+' من '+pageCount : '')+'</div></div>'+
+    '<div class="ks3-body">'+side+
+      '<div class="ks3-main"><div class="cap"><span>تفصيل الجلسات شهريًا</span><span>المجموع '+st.total+' جلسة</span></div>'+
+        '<div class="ks3-groups">'+tbl(g1)+(g2.length ? tbl(g2) : '')+'</div>'+
+        '<div class="ks3-tot"><span class="t1">إجمالي عدد الجلسات عن الفترة</span><span class="t2">'+st.total+' جلسة</span></div>'+
+      '</div></div>'+
+    '<div class="ks3-foot"><div>المختص</div><div>يعتمد مدير مستشفى</div></div>'+
+  '</div>';
+}
+function ks3Rows(){
+  return ksMonths().map(mo => {
+    const n = monthlyFromFile(ui.ksNid, mo.y, mo.m);
+    return { label: MONTHS[mo.m-1] + ' ' + mo.y, n: n > 0 ? String(n) : '—' };
+  });
+}
+async function saveBytes(bytes, fname, mime){
+  const blob = new Blob([bytes], { type: mime });
+  try{
+    const file = new File([blob], fname, { type: mime });
+    if(navigator.canShare && navigator.canShare({ files:[file] })){
+      await navigator.share({ files:[file], title: fname });
+      showToast('الملف جاهز — اختار «حفظ في الملفات»');
+      return;
+    }
+  }catch(e){ if(e && e.name === 'AbortError') return; }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = fname;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  showToast('الملف نزل على الجهاز');
+}
+
+/* ---- كاتب xlsx بسيط مع تنسيق (SheetJS المجاني بيرمي الأنماط) ---- */
+const KS3_CRC = (() => { const t = new Uint32Array(256);
+  for(let n=0;n<256;n++){ let c = n; for(let k=0;k<8;k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; }
+  return t; })();
+function ks3crc32(u8){ let c = 0xFFFFFFFF; for(let i=0;i<u8.length;i++) c = KS3_CRC[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function ks3zip(files){
+  const enc = new TextEncoder(), parts = [], central = [];
+  let offset = 0;
+  const d = new Date();
+  const dosTime = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF;
+  const dosDate = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+  files.forEach(f => {
+    const nm = enc.encode(f.name);
+    const data = f.data instanceof Uint8Array ? f.data : enc.encode(f.data);
+    const crc = ks3crc32(data);
+    const lh = new Uint8Array(30 + nm.length), dv = new DataView(lh.buffer);
+    dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true); dv.setUint16(6, 0, true);
+    dv.setUint16(8, 0, true); dv.setUint16(10, dosTime, true); dv.setUint16(12, dosDate, true);
+    dv.setUint32(14, crc, true); dv.setUint32(18, data.length, true); dv.setUint32(22, data.length, true);
+    dv.setUint16(26, nm.length, true); dv.setUint16(28, 0, true);
+    lh.set(nm, 30);
+    parts.push(lh, data);
+    const ch = new Uint8Array(46 + nm.length), dv2 = new DataView(ch.buffer);
+    dv2.setUint32(0, 0x02014b50, true); dv2.setUint16(4, 20, true); dv2.setUint16(6, 20, true);
+    dv2.setUint16(8, 0, true); dv2.setUint16(10, 0, true);
+    dv2.setUint16(12, dosTime, true); dv2.setUint16(14, dosDate, true);
+    dv2.setUint32(16, crc, true); dv2.setUint32(20, data.length, true); dv2.setUint32(24, data.length, true);
+    dv2.setUint16(28, nm.length, true); dv2.setUint32(42, offset, true);
+    ch.set(nm, 46);
+    central.push(ch);
+    offset += lh.length + data.length;
+  });
+  const cdSize = central.reduce((a, b) => a + b.length, 0);
+  const eocd = new Uint8Array(22), dv3 = new DataView(eocd.buffer);
+  dv3.setUint32(0, 0x06054b50, true);
+  dv3.setUint16(8, files.length, true); dv3.setUint16(10, files.length, true);
+  dv3.setUint32(12, cdSize, true); dv3.setUint32(16, offset, true);
+  const all = parts.concat(central, [eocd]);
+  const total = all.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  all.forEach(a => { out.set(a, pos); pos += a.length; });
+  return out;
+}
+function ks3col(n){ let s = ''; while(n > 0){ const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+function ks3xesc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function ks3Styles(){
+  const font = (sz, b, color) => '<font>'+(b?'<b/>':'')+'<sz val="'+sz+'"/><color rgb="'+color+'"/><name val="Calibri"/></font>';
+  const fonts = [font(11,false,'FF1B2A30'), font(16,true,'FF12343F'), font(10,true,'FF5A6672'), font(11,true,'FFFFFFFF'),
+                 font(9,true,'FF5A6672'), font(12,true,'FF12343F'), font(13,true,'FF12343F'), font(13,true,'FF12343F'),
+                 font(11,false,'FF1B2A30'), font(12,true,'FF0F2B34'), font(18,true,'FF0F2B34'), font(11,true,'FF12343F')];
+  const solid = c => '<fill><patternFill patternType="solid"><fgColor rgb="'+c+'"/><bgColor indexed="64"/></patternFill></fill>';
+  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>',
+                 solid('FF1B5E6E'), solid('FFF6FAFB'), solid('FFE4EFF2')];
+  const line = (t, c) => '<'+t+' style="thin"><color rgb="'+c+'"/></'+t+'>';
+  const borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>',
+    '<border>'+line('left','FF9FB8BF')+line('right','FF9FB8BF')+line('top','FF9FB8BF')+line('bottom','FF9FB8BF')+'<diagonal/></border>',
+    '<border><left/><right/><top/>'+line('bottom','FFCBDDE2')+'<diagonal/></border>',
+    '<border><left/><right/><top style="medium"><color rgb="FF1B5E6E"/></top><bottom/><diagonal/></border>',
+    '<border><left/><right/><top style="medium"><color rgb="FF1B5E6E"/></top><bottom style="medium"><color rgb="FF1B5E6E"/></bottom><diagonal/></border>'];
+  const xf = (f, fill, b, h, v, wrap) => '<xf numFmtId="0" fontId="'+f+'" fillId="'+fill+'" borderId="'+b+'" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="'+h+'" vertical="'+(v||'center')+'"'+(wrap?' wrapText="1"':'')+'/></xf>';
+  const xfs = [xf(0,0,0,'right','center'),
+    xf(1,0,0,'center','center'), xf(2,0,0,'center','center'),
+    xf(3,2,1,'center','center'), xf(3,2,1,'center','center'),
+    xf(4,3,2,'right','center'), xf(6,3,2,'right','center',1), xf(7,3,2,'center','center'),
+    xf(5,3,2,'right','center'), xf(8,0,1,'right','center'), xf(11,0,1,'center','center'),
+    xf(5,3,4,'right','center'), xf(10,3,4,'center','center'), xf(5,0,3,'center','center')];
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
+    '<fonts count="'+fonts.length+'">'+fonts.join('')+'</fonts>'+
+    '<fills count="'+fills.length+'">'+fills.join('')+'</fills>'+
+    '<borders count="'+borders.length+'">'+borders.join('')+'</borders>'+
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'+
+    '<cellXfs count="'+xfs.length+'">'+xfs.join('')+'</cellXfs>'+
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+}
+function buildKS3Xlsx(p, rows, st, nMonths){
+  const half = Math.ceil(rows.length/2);
+  const g1 = rows.slice(0, half), g2 = rows.slice(half);
+  const card = [
+    ['الاسم', p.name, 6], ['الرقم القومي', String(p.nid), 7],
+    ['الجهة', govOf(p.nid) || '—', 8],
+    ['الفترة', 'من '+MONTHS[ui.ksFM-1]+' '+ui.ksFY+' إلى '+MONTHS[ui.ksTM-1]+' '+ui.ksTY, 8],
+    ['عدد الشهور', nMonths + ' شهر', 8], ['إجمالي الجلسات', st.total, 8]
+  ];
+  const nData = Math.max(card.length, g1.length, g2.length);
+  const R0 = 5;                            // أول صف بيانات
+  const rowsXml = [], merges = ['A1:H1','A2:H2','A4:B4'];
+  const put = (r, cells) => rowsXml.push({ r: r, cells: cells });
+  // العنوان
+  put(1, [{ c:1, s:1, v:S.settings.header2 || 'مستشفى النوبارية المركزي' }]);
+  put(2, [{ c:1, s:2, v:'كشف حساب جلسات الغسيل الكلوي — وحدة الغسيل الكلوي · تاريخ الطباعة: '+ks3Date() }]);
+  put(3, []);
+  put(4, [{ c:1, s:4, v:'بيانات المريض' }, { c:4, s:3, v:'الشهر' }, { c:5, s:3, v:'الجلسات' },
+          { c:7, s:3, v:'الشهر' }, { c:8, s:3, v:'الجلسات' }]);
+  for(let i=0;i<nData;i++){
+    const cells = [];
+    if(card[i]){ cells.push({ c:1, s:5, v:card[i][0] }); cells.push({ c:2, s:card[i][2], v:card[i][1] }); }
+    if(g1[i]){ cells.push({ c:4, s:9, v:g1[i].label }); cells.push({ c:5, s:10, v:g1[i].n, num:/^\d+$/.test(g1[i].n) }); }
+    if(g2[i]){ cells.push({ c:7, s:9, v:g2[i].label }); cells.push({ c:8, s:10, v:g2[i].n, num:/^\d+$/.test(g2[i].n) }); }
+    put(R0 + i, cells);
+  }
+  const totRow = R0 + nData;
+  put(totRow, [{ c:1, s:11, v:'إجمالي عدد الجلسات عن الفترة' }, { c:3, s:12, v:st.total + ' جلسة' }]);
+  merges.push('A'+totRow+':B'+totRow, 'C'+totRow+':H'+totRow);
+  put(totRow + 1, []);
+  put(totRow + 2, [{ c:1, s:13, v:'المختص' }, { c:6, s:13, v:'يعتمد مدير مستشفى' }]);
+  merges.push('A'+(totRow+2)+':B'+(totRow+2), 'F'+(totRow+2)+':H'+(totRow+2));
+
+  const sd = rowsXml.map(rw => {
+    const cells = rw.cells.map(c => {
+      const ref = ks3col(c.c) + rw.r;
+      if(c.num) return '<c r="'+ref+'" s="'+c.s+'"><v>'+c.v+'</v></c>';
+      return '<c r="'+ref+'" s="'+c.s+'" t="inlineStr"><is><t xml:space="preserve">'+ks3xesc(c.v)+'</t></is></c>';
+    }).join('');
+    const h = rw.r === 1 ? 26 : (rw.r === 2 ? 17 : (rw.r === 3 ? 6 : (rw.r === totRow ? 26 : (rw.r === totRow+2 ? 26 : (rw.r === 4 ? 22 : (rw.r === 5 ? 34 : 24))))));
+    return '<row r="'+rw.r+'" ht="'+h+'" customHeight="1">'+cells+'</row>';
+  }).join('');
+  const sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'+
+    '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'+
+    '<sheetViews><sheetView rightToLeft="1" tabSelected="1" workbookViewId="0"/></sheetViews>'+
+    '<sheetFormatPr defaultRowHeight="15"/>'+
+    '<cols><col min="1" max="1" width="20" customWidth="1"/><col min="2" max="2" width="30" customWidth="1"/>'+
+      '<col min="3" max="3" width="2.5" customWidth="1"/><col min="4" max="4" width="20" customWidth="1"/>'+
+      '<col min="5" max="5" width="11" customWidth="1"/><col min="6" max="6" width="2.5" customWidth="1"/>'+
+      '<col min="7" max="7" width="20" customWidth="1"/><col min="8" max="8" width="11" customWidth="1"/></cols>'+
+    '<sheetData>'+sd+'</sheetData>'+
+    '<mergeCells count="'+merges.length+'">'+merges.map(m => '<mergeCell ref="'+m+'"/>').join('')+'</mergeCells>'+
+    '<pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/>'+
+    '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>';
+  const ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'+
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'+
+    '<Default Extension="xml" ContentType="application/xml"/>'+
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+
+    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'+
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>';
+  const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+  const wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'+
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
+  const wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'+
+    '<sheets><sheet name="كشف حساب" sheetId="1" r:id="rId1"/></sheets></workbook>';
+  return ks3zip([
+    { name:'[Content_Types].xml', data: ct },
+    { name:'_rels/.rels', data: rels },
+    { name:'xl/workbook.xml', data: wb },
+    { name:'xl/_rels/workbook.xml.rels', data: wbRels },
+    { name:'xl/styles.xml', data: ks3Styles() },
+    { name:'xl/worksheets/sheet1.xml', data: sheet }
+  ]);
+}
 function exportKSExcel(){
-  if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
   const p = S.patients.find(x => x.nid === ui.ksNid);
   if(!p){ alert('اختار مريض الأول'); return; }
   const ms = ksMonths();
   if(!ms.length){ alert('الفترة مش مظبوطة — «من» بعد «إلى»'); return; }
   const st = ksTotal();
-  const aoa = [[scell('كشف حساب جلسات الغسيل الكلوي')],
-    [scell('الاسم: ' + p.name)],
-    [scell('الرقم القومي: ' + p.nid + (govOf(p.nid) ? '  —  الجهة: ' + govOf(p.nid) : ''))],
-    [scell('من ' + MONTHS[ui.ksFM-1] + ' ' + ui.ksFY + ' إلى ' + MONTHS[ui.ksTM-1] + ' ' + ui.ksTY)],
-    ['م','الشهر','عدد الجلسات'].map(scell)];
-  ms.forEach((mo,i) => aoa.push([i+1, scell(MONTHS[mo.m-1] + ' ' + mo.y), monthlyFromFile(ui.ksNid, mo.y, mo.m)]));
-  aoa.push(['','الإجمالي', st.total]);
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [5,20,14].map(w => ({wch:w}));
-  const wb = XLSX.utils.book_new();
-  wb.Workbook = { Views:[{ RTL:true }] };
-  XLSX.utils.book_append_sheet(wb, ws, 'كشف حساب');
-  XLSX.writeFile(wb, ksFname('xlsx'));
+  try{
+    const bytes = buildKS3Xlsx(p, ks3Rows(), st, ms.length);
+    saveBytes(bytes, ksFname('xlsx'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  }catch(e){
+    alert('حصلت مشكلة في تصدير الإكسل: ' + (e && e.message ? e.message : e));
+  }
 }
 async function exportKSPdf(){
   const p = S.patients.find(x => x.nid === ui.ksNid);
@@ -559,69 +809,35 @@ async function exportKSPdf(){
   if(typeof html2canvas === 'undefined' || !window.jspdf){ window.print(); return; }
   showToast('بجهّز الـPDF…');
   const st = ksTotal();
-  const h1 = (S.settings.header1 || '').trim(), h2 = S.settings.header2 || '';
-  const head = '<div class="pheadwrap"><div class="phead">'+(h1 ? '<div>'+esc(h1)+'</div>' : '')+'<div>'+esc(h2)+'</div></div>'+
-    '<div class="ptitle">'+esc('كشف حساب جلسات الغسيل الكلوي — من ' + MONTHS[ui.ksFM-1] + ' ' + ui.ksFY + ' إلى ' + MONTHS[ui.ksTM-1] + ' ' + ui.ksTY)+'</div>'+
-    '<div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;color:#12343F;border-bottom:1px solid #12343F;padding-bottom:3px;margin-bottom:5px">'+
-      '<span>'+esc(p.name)+'</span><span>'+esc(p.nid)+(govOf(p.nid) ? ' · '+esc(govOf(p.nid)) : '')+'</span></div></div>';
-  const th = '<tr><th>م</th><th>الشهر</th><th>عدد الجلسات</th></tr>';
-  const widths = [8, 56, 36];
-  const cols = '<colgroup>'+widths.map(w => '<col style="width:'+w+'%">').join('')+'</colgroup>';
-  const rowArr = ms.map((mo,i) => {
-    const n = monthlyFromFile(ui.ksNid, mo.y, mo.m);
-    return '<tr><td>'+(i+1)+'</td><td>'+esc(MONTHS[mo.m-1] + ' ' + mo.y)+'</td><td><b>'+(n || '')+'</b></td></tr>';
-  });
-  const foot = '<tr><td colspan="2"><b>الإجمالي: '+st.total+' جلسة</b></td><td></td></tr>';
-  const signs = '<div class="pfoot">'+
-      '<div class="pf-item"><div class="pf-lbl">المختص</div><div class="pf-line"></div></div>'+
-      '<div class="pf-item"><div class="pf-lbl">يعتمد مدير مستشفى</div><div class="pf-line"></div></div>'+
-    '</div>';
+  const rows = ks3Rows();
+  ks3Css();
+  const PER_PAGE = 26;
+  const pages = [];
+  for(let i=0;i<rows.length;i+=PER_PAGE) pages.push(rows.slice(i, i+PER_PAGE));
   const el = document.getElementById('printArea');
   const prev = el.getAttribute('style') || '';
-  document.body.classList.add('preview-print');
-  el.setAttribute('style', prev + ';position:fixed;left:-10000px;top:0;display:block;width:1400px;background:#fff;padding:10px');
-  const h2c = o => html2canvas(o, { scale:1.7, backgroundColor:'#ffffff', logging:false, windowWidth:1400 });
-  const sleep = msx => new Promise(r => setTimeout(r, msx));
-  const ROWS_PER_PAGE = 25;
-  const chunks = [];
-  for(let i=0; i<rowArr.length; i+=ROWS_PER_PAGE) chunks.push(rowArr.slice(i, i+ROWS_PER_PAGE));
+  el.setAttribute('style', 'position:fixed;left:-10000px;top:0;display:block;width:1123px;background:#fff');
+  const h2c = o => html2canvas(o, { scale:1.7, backgroundColor:'#ffffff', logging:false, windowWidth:1200 });
   const { jsPDF } = window.jspdf;
   const pdf = new jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
-  const pw = 297, ph = 210, mm = 4, imgW = pw - mm*2;
+  const pw = 297, ph = 210, mm = 4, imgW = pw - mm*2, imgH = ph - mm*2;
   try{
-    let signsCv = null, footHmm = 0;
-    const sBox = document.createElement('div');
-    sBox.setAttribute('style', 'position:fixed;left:-10000px;top:0;width:1400px;background:#fff;padding:8px');
-    sBox.innerHTML = signs;
-    document.body.appendChild(sBox);
-    signsCv = await h2c(sBox);
-    sBox.remove();
-    footHmm = Math.min(16, signsCv.height * imgW / signsCv.width);
-    const maxH = ph - mm*2 - footHmm - 3;
-    for(let pi=0; pi<chunks.length; pi++){
-      const isLast = (pi === chunks.length - 1);
-      el.innerHTML = head + '<table class="tbl tall">'+cols+'<thead>'+th+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
-        (isLast ? '<tfoot>'+foot+'</tfoot>' : '')+'</table>';
-      await sleep(40);
-      const cv = await h2c(el);
+    for(let pi=0; pi<pages.length; pi++){
+      el.innerHTML = ks3PageHtml(pages[pi], p, st, ms.length, pi, pages.length);
+      await new Promise(r => setTimeout(r, 60));
+      const cv = await h2c(el.firstElementChild);
       let w2 = imgW, h2v = cv.height * imgW / cv.width;
-      if(h2v > maxH){ w2 = imgW * maxH / h2v; h2v = maxH; }
+      if(h2v > imgH){ w2 = imgW * imgH / h2v; h2v = imgH; }
       if(pi) pdf.addPage();
-      pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', mm + (imgW - w2)/2, mm, w2, h2v);
-      if(signsCv){
-        let sy = mm + h2v + 3;
-        if(sy + footHmm > ph - mm) sy = ph - mm - footHmm;
-        pdf.addImage(signsCv.toDataURL('image/jpeg', 0.92), 'JPEG', mm, sy, imgW, footHmm);
-      }
+      pdf.addImage(cv.toDataURL('image/jpeg', 0.94), 'JPEG', mm + (imgW - w2)/2, mm + (imgH - h2v)/2, w2, h2v);
     }
   }catch(e){
     el.setAttribute('style', prev);
-    document.body.classList.remove('preview-print');
-    printMonthly();
+    el.innerHTML = '';
+    alert('حصلت مشكلة في تجهيز الـPDF: ' + (e && e.message ? e.message : e));
     return;
   }
   el.setAttribute('style', prev);
-  document.body.classList.remove('preview-print');
   el.innerHTML = '';
   const fname = ksFname('pdf');
   const blob = pdf.output('blob');
