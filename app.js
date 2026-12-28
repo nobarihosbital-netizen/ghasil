@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 59;
+const APP_VERSION = 60;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -1270,6 +1270,7 @@ function buildPrint(mode){
   const cols = '<colgroup>'+widths.map(w => '<col style="width:'+w+'%">').join('')+'</colgroup>';
   const signs = '<div class="pfoot">'+
       '<div class="pf-item"><div class="pf-lbl">المختص</div><div class="pf-line"></div></div>'+
+      (uptoTotal ? '<div class="pf-item"><div class="pf-lbl">مدير الوحدة</div><div class="pf-line"></div></div>' : '')+
       '<div class="pf-item"><div class="pf-lbl">يعتمد مدير مستشفى</div><div class="pf-line"></div></div>'+
     '</div>';
   const tblCls = uptoTotal ? 'tbl tall big20' : 'tbl tall';
