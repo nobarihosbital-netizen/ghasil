@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 43;
+const APP_VERSION = 44;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -168,11 +168,12 @@ const TABS = [
 ];
 let route = 'patients';
 const NOWY = new Date().getFullYear(), NOWM = new Date().getMonth()+1;
-let ui = { pq:'', pfilter:'all', mY:NOWY, mM:NOWM, sq:'', afilter:'all', pFrom:'', pTo:'', pDf:'end',
+let ui = { pq:'', pfilter:'active', mY:NOWY, mM:NOWM, sq:'', afilter:'all', pFrom:'', pTo:'', pDf:'end',
   ksQ:'', ksNid:'', ksFY: NOWY, ksFM: 1, ksTY: NOWY, ksTM: NOWM };
 
 function saveNav(){
-  try{ sessionStorage.setItem('ghasil_nav', JSON.stringify({ route: route, ui: ui, y: (window.scrollY||0) })); }catch(e){}
+  try{ const navUi = Object.assign({}, ui); delete navUi.pfilter;
+    sessionStorage.setItem('ghasil_nav', JSON.stringify({ route: route, ui: navUi, y: (window.scrollY||0) })); }catch(e){}
   try{
     if(history.replaceState && location.hash !== '#' + route) history.replaceState(null, '', '#' + route);
   }catch(e){}
