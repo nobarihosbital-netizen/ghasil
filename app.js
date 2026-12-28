@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 66;
+const APP_VERSION = 68;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -1252,13 +1252,48 @@ function addSessionsAndSearchSheets(wb){
   XLSX.utils.book_append_sheet(wb, ws2, 'كشف حساب');
   return true;
 }
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+function xlsxSaveWithPickers(wb, fname, listRef){
+  let bytes = null;
+  try{ bytes = XLSX.write(wb, { type:'array', bookType:'xlsx', compression:false }); }
+  catch(e){ XLSX.writeFile(wb, fname); return; }
+  if(listRef){
+    try{
+      const u8 = new Uint8Array(bytes);
+      const map = zipEntries(u8);
+      const idx = (wb.SheetNames || []).indexOf('كشف حساب') + 1;
+      const key = 'xl/worksheets/sheet' + idx + '.xml';
+      if(idx > 0 && map[key]){
+        const dec = new TextDecoder('utf-8'), enc = new TextEncoder();
+        const dv = '<dataValidations count="2">'+
+          '<dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="E2"><formula1>'+listRef+'</formula1></dataValidation>'+
+          '<dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="E3"><formula1>'+listRef+'</formula1></dataValidation>'+
+        '</dataValidations>';
+        const files = [];
+        Object.keys(map).forEach(n => {
+          let data = zipRawData(u8, map[n]);
+          if(n === key){
+            let xml = dec.decode(data);
+            if(xml.indexOf('<dataValidations') < 0 && xml.indexOf('</worksheet>') >= 0){
+              xml = xml.replace('</worksheet>', dv + '</worksheet>');
+            }
+            data = enc.encode(xml);
+          }
+          files.push({ name:n, data:data });
+        });
+        bytes = ks3zip(files);
+      }
+    }catch(e){}
+  }
+  saveBytes(bytes, fname, XLSX_MIME);
+}
 function exportTwoSheetsExcel(){
   if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
   if(!allSessionsRows().length){ alert('مفيش جلسات مسجّلة'); return; }
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views:[{ RTL:true }], CalcPr:{ fullCalcOnLoad:true } };
   addSessionsAndSearchSheets(wb);
-  XLSX.writeFile(wb, 'بيان الجلسات وكشف الحساب.xlsx');
+  xlsxSaveWithPickers(wb, 'بيان الجلسات وكشف الحساب.xlsx', '$J$14:$J$' + (13 + matrixMonths().length));
 }
 function viewMore(){
   const items = [
@@ -1868,9 +1903,10 @@ function exportExcel(){
   XLSX.utils.book_append_sheet(wb, ws6, 'أرشيف المحوّلين');
 
   // بيان الجلسات + كشف حساب (شيت لكل تاب)
-  try{ addSessionsAndSearchSheets(wb); }catch(e){}
+  let __ksRef = null;
+  try{ if(addSessionsAndSearchSheets(wb)) __ksRef = '$J$14:$J$' + (13 + matrixMonths().length); }catch(e){}
 
-  XLSX.writeFile(wb, 'نظام الغسيل الكلوي.xlsx');
+  xlsxSaveWithPickers(wb, 'نظام الغسيل الكلوي.xlsx', __ksRef);
 }
 
 /* ---------- backup / restore / import ---------- */
