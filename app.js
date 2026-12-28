@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 57;
+const APP_VERSION = 58;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -1241,20 +1241,24 @@ function buildPrint(mode){
   const title = uptoTotal ? ('كشف حساب تجهيز — عدد الجلسات الغسيل الكلوي شهري — ' + monthTxt)
                           : ('بيان عدد الجلسات الغسيل الكلوي شهري — ' + monthTxt);
   const h1 = (S.settings.header1 || '').trim();
-  const head = '<div class="pheadwrap"><div class="phead">'+(h1 ? '<div>'+esc(h1)+'</div>' : '')+'<div>'+esc(S.settings.header2)+'</div></div>'+
-    '<div class="ptitle">'+title+'</div></div>';
-  const th = '<tr><th>م</th><th>الرقم القومي</th><th>الاسم</th>'+
-    (uptoTotal ? '<th>الجهة</th>' : '')+
-    '<th>الشهر</th><th>السنة</th>'+
-    Array.from({length:15},(_,i)=>'<th>'+(i+1)+'</th>').join('')+
-    '<th>الإجمالي</th>'+(uptoTotal ? '' : '<th>ملاحظات</th><th>البيان التلقائي</th>')+'</tr>';
+  const bigSt = uptoTotal ? ' style="font-size:13px"' : '';
+  const head = '<div class="pheadwrap"><div class="phead">'+(h1 ? '<div'+bigSt+'>'+esc(h1)+'</div>' : '')+'<div'+bigSt+'>'+esc(S.settings.header2)+'</div></div>'+
+    '<div class="ptitle"'+(uptoTotal ? ' style="font-size:18px;margin:6px 0 10px"' : '')+'>'+title+'</div></div>';
+  const THS = uptoTotal ? ' style="padding:9px 2px;font-size:12px"' : '';
+  const th = '<tr><th'+THS+'>م</th><th'+THS+'>الرقم القومي</th><th'+THS+'>الاسم</th>'+
+    (uptoTotal ? '<th'+THS+'>الجهة</th>' : '')+
+    '<th'+THS+'>الشهر</th><th'+THS+'>السنة</th>'+
+    Array.from({length:15},(_,i)=>'<th'+THS+'>'+(i+1)+'</th>').join('')+
+    '<th'+THS+'>الإجمالي</th>'+(uptoTotal ? '' : '<th>ملاحظات</th><th>البيان التلقائي</th>')+'</tr>';
+  const TD = uptoTotal ? ' style="height:44px;font-size:13px"' : '';
+  const TDn = uptoTotal ? ' style="height:44px;font-size:13px;text-align:right"' : ' style="text-align:right"';
   const rowArr = list.map((p,i) => {
     const days = sessionsOf(p.nid, y, m);
-    return '<tr><td>'+(i+1)+'</td><td>'+esc(p.nid)+'</td><td style="text-align:right">'+esc(p.name)+'</td>'+
-      (uptoTotal ? '<td style="text-align:right;font-size:8px">'+esc(govOfPatient(p).label)+'</td>' : '')+
-      '<td>'+MONTHS[m-1]+'</td><td>'+y+'</td>'+
-      Array.from({length:15},(_,k)=>'<td>'+(days[k]||'')+'</td>').join('')+
-      '<td>'+(uptoTotal ? '' : '<b>'+monthCount(p.nid, y, m)+'</b>')+'</td>'+(uptoTotal ? '' : '<td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</td>')+'</tr>';
+    return '<tr><td'+TD+'>'+(i+1)+'</td><td'+TD+'>'+esc(p.nid)+'</td><td'+TDn+'>'+esc(p.name)+'</td>'+
+      (uptoTotal ? '<td style="height:44px;font-size:12px;text-align:right">'+esc(govOfPatient(p).label)+'</td>' : '')+
+      '<td'+TD+'>'+MONTHS[m-1]+'</td><td'+TD+'>'+y+'</td>'+
+      Array.from({length:15},(_,k)=>'<td'+TD+'>'+(days[k]||'')+'</td>').join('')+
+      '<td'+TD+'>'+(uptoTotal ? '' : '<b>'+monthCount(p.nid, y, m)+'</b>')+'</td>'+(uptoTotal ? '' : '<td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</td>')+'</tr>';
   });
   const body = rowArr.join('');
   const total = list.reduce((a,p)=>a+monthCount(p.nid,y,m),0);
@@ -1268,8 +1272,9 @@ function buildPrint(mode){
       '<div class="pf-item"><div class="pf-lbl">المختص</div><div class="pf-line"></div></div>'+
       '<div class="pf-item"><div class="pf-lbl">يعتمد مدير مستشفى</div><div class="pf-line"></div></div>'+
     '</div>';
-  window.__printParts = { head:head, th:th, rows:rowArr, foot:foot, signs:signs, cols:cols };
-  $('#printArea').innerHTML = head+'<table class="tbl tall">'+cols+'<thead>'+th+'</thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table>'+signs;
+  const tblCls = uptoTotal ? 'tbl tall big20' : 'tbl tall';
+  window.__printParts = { head:head, th:th, rows:rowArr, foot:foot, signs:signs, cols:cols, cls:tblCls };
+  $('#printArea').innerHTML = head+'<table class="'+tblCls+'">'+cols+'<thead>'+th+'</thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table>'+signs;
 }
 function printMonthly(mode){ buildPrint(mode); window.print(); }
 
@@ -1289,7 +1294,7 @@ async function exportMonthlyPdf(mode){
   el.setAttribute('style', prev + ';position:fixed;left:-10000px;top:0;display:block;width:1400px;background:#fff;padding:10px');
   const h2c = o => html2canvas(o, { scale:1.7, backgroundColor:'#ffffff', logging:false, windowWidth:1400 });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const ROWS_PER_PAGE = 25;
+  const ROWS_PER_PAGE = (mode === 'total') ? 20 : 25;
   const rows = parts.rows || [];
   const chunks = [];
   for(let i=0; i<rows.length; i+=ROWS_PER_PAGE) chunks.push(rows.slice(i, i+ROWS_PER_PAGE));
@@ -1315,12 +1320,15 @@ async function exportMonthlyPdf(mode){
     for(let pi=0; pi<chunks.length; pi++){
       const isLast = (pi === chunks.length - 1);
       el.innerHTML = (parts.head || '') +
-        '<table class="tbl tall">'+(parts.cols || '')+'<thead>'+(parts.th || '')+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
+        '<table class="'+(parts.cls || 'tbl tall')+'">'+(parts.cols || '')+'<thead>'+(parts.th || '')+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
         (isLast ? '<tfoot>'+(parts.foot || '')+'</tfoot>' : '')+'</table>';
       await sleep(40);
       const cv = await h2c(el);
       let imgW2 = imgW, imgH = cv.height * imgW / cv.width;
-      if(imgH > maxH){ imgW2 = imgW * maxH / imgH; imgH = maxH; }
+      if(uptoTotal){
+        imgH = maxH; imgW2 = cv.width * maxH / cv.height;
+        if(imgW2 > imgW){ imgW2 = imgW; imgH = cv.height * imgW / cv.width; }
+      } else if(imgH > maxH){ imgW2 = imgW * maxH / imgH; imgH = maxH; }
       const x = m + (imgW - imgW2)/2;
       if(pi) pdf.addPage();
       pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', x, m, imgW2, imgH);
@@ -1421,7 +1429,7 @@ async function exportListPdf(){
   try{
     for(let pi=0; pi<chunks.length; pi++){
       const isLast = (pi === chunks.length - 1);
-      el.innerHTML = head + '<table class="tbl tall">'+cols+'<thead>'+th+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
+      el.innerHTML = head + '<table class="'+(parts.cls || 'tbl tall')+'">'+cols+'<thead>'+th+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
         (isLast ? '<tfoot>'+foot+'</tfoot>' : '')+'</table>';
       await sleep(40);
       const cv = await h2c(el);
@@ -2101,8 +2109,12 @@ async function exportMonthFilePdf(){
         (isLast ? '<tfoot>'+foot+'</tfoot>' : '')+'</table>';
       await sleep(40);
       const cv = await h2c(el);
+      const ph2 = ph - mm*2;
       let w2 = imgW, h2v = cv.height * imgW / cv.width;
-      if(h2v > ph - mm*2){ w2 = imgW * (ph - mm*2) / h2v; h2v = ph - mm*2; }
+      if(uptoTotal){
+        h2v = ph2; w2 = cv.width * ph2 / cv.height;
+        if(w2 > imgW){ w2 = imgW; h2v = cv.height * imgW / cv.width; }
+      } else if(h2v > ph2){ w2 = imgW * ph2 / h2v; h2v = ph2; }
       if(pi) pdf.addPage();
       pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', mm + (imgW - w2)/2, mm, w2, h2v);
     }
