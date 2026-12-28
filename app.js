@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 39;
+const APP_VERSION = 40;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -491,27 +491,20 @@ function viewKS(){
   const qd = q.replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
   const p = S.patients.find(x => x.nid === ui.ksNid);
   const st = p ? ksTotal() : null;
-  let out = '<h2>كشف حساب</h2><div class="sub">بحث بالرقم القومي، تحديد الفترة، وتصدير PDF أو إكسل</div>';
+  let out = '<h2>كشف حساب</h2><div class="sub">اكتب الرقم القومي، حدد الفترة، وطلّع الكشف PDF أو إكسل</div>';
+  /* ١) الرقم القومي */
   out += '<div class="card" style="padding:10px">'+
     '<label>الرقم القومي</label>'+
-    '<input type="text" id="ks_q" inputmode="numeric" placeholder="اكتب الرقم كامل أو جزء منه (أو الاسم)" value="'+esc(ui.ksQ)+'">';
+    '<input type="text" id="ks_q" inputmode="numeric" placeholder="اكتب الرقم كامل أو جزء منه" value="'+esc(ui.ksQ)+'">';
   if(p){
     out += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px">'+
         '<div style="min-width:0"><div style="font-weight:700;font-size:14px">'+esc(p.name)+'</div>'+
         '<div style="font-size:11.5px;color:#5A6672">'+esc(p.nid)+(govOf(p.nid)?' · '+esc(govOf(p.nid)):'')+'</div></div>'+
         '<button class="btn ghost sm" data-act="ksClear">تغيير</button>'+
       '</div>';
-  } else {
-    let list = S.patients;
-    if(qd || q) list = list.filter(x => (qd && (x.nid||'').indexOf(qd) >= 0) || (q && (x.name||'').indexOf(q) >= 0));
-    out += '<div style="margin-top:8px">'+
-      (list.slice(0,30).map(x => '<div class="rowline" data-act="ksPick" data-nid="'+esc(x.nid)+'">'+
-        '<div style="min-width:0"><div class="nm">'+esc(x.name)+'</div><div class="meta">'+esc(x.nid)+(govOf(x.nid)?' · '+esc(govOf(x.nid)):'')+'</div></div>'+
-        '<div class="side">›</div></div>').join('') || '<div class="empty">مفيش نتائج — جرّب جزء من الرقم</div>')+
-      '</div>'+
-      (q ? '' : '<div class="sub" style="text-align:center;margin-top:6px">اكتب الرقم القومي فوق واختار المريض من القائمة</div>');
   }
   out += '</div>';
+  /* ٢) الفترة والأزرار — تحت خانة الرقم القومي مباشرة */
   out += '<div class="card" style="padding:10px;margin-top:10px">'+
       '<div class="sub" style="margin:0 0 6px">الفترة</div>'+
       '<div class="grid2">'+
@@ -524,13 +517,25 @@ function viewKS(){
       '</div>'+
       (st ? '<div style="margin-top:8px;font-size:12.5px;color:#1F4E5F">'+
         'الفترة: <b>'+st.months+'</b> شهر · فيها جلسات في <b>'+st.monthsWith+'</b> شهر · إجمالي <b>'+st.total+'</b> جلسة</div>' : '')+
-      '<div class="btns" style="margin-top:8px">'+
+      '<div class="grid2" style="margin-top:8px;gap:8px">'+
         '<button class="btn teal sm" data-act="ksPdf"'+(p?'':' disabled style="opacity:.45"')+'>كشف PDF</button>'+
         '<button class="btn sm" data-act="ksXls"'+(p?'':' disabled style="opacity:.45"')+'>كشف إكسل</button>'+
       '</div>'+
-      (p ? '' : '<div class="sub" style="text-align:center;margin-top:8px">اختار المريض الأول عشان تصدّر</div>')+
-    '</div>'+
-    (p && st && st.total === 0 ? '<div class="sub" style="text-align:center;margin-top:10px">مفيش جلسات مسجّلة للمريض في الفترة دي</div>' : '');
+      (p ? '' : '<div class="sub" style="text-align:center;margin-top:8px">اكتب الرقم القومي فوق الأول</div>')+
+    '</div>';
+  /* ٣) قائمة المرضى تحت */
+  if(!p){
+    let list = S.patients;
+    if(qd || q) list = list.filter(x => (qd && (x.nid||'').indexOf(qd) >= 0) || (q && (x.name||'').indexOf(q) >= 0));
+    out += '<div class="card" style="padding:10px;margin-top:10px">'+
+      '<div class="sub" style="margin:0 0 6px">أو اختار من القائمة</div>'+
+      (list.slice(0,30).map(x => '<div class="rowline" data-act="ksPick" data-nid="'+esc(x.nid)+'">'+
+        '<div style="min-width:0"><div class="nm">'+esc(x.name)+'</div><div class="meta">'+esc(x.nid)+(govOf(x.nid)?' · '+esc(govOf(x.nid)):'')+'</div></div>'+
+        '<div class="side">›</div></div>').join('') || '<div class="empty">مفيش نتائج — جرّب جزء من الرقم</div>')+
+      '</div>';
+  } else if(st && st.total === 0){
+    out += '<div class="sub" style="text-align:center;margin-top:10px">مفيش جلسات مسجّلة للمريض في الفترة دي</div>';
+  }
   return out;
 }
 function ksFname(ext){
