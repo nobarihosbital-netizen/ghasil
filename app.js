@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -281,6 +281,7 @@ function viewMonthly(){
       '<button class="btn teal sm" data-act="exportPdf">حفظ PDF (A4 أفقي)</button>'+
       '<button class="btn sm" data-act="exportStatement">كشف حساب تجهيز</button>'+
       '<button class="btn ghost sm" data-act="importStmt">رفع بيان PDF</button>'+
+      '<button class="btn ghost sm" data-act="importStmtXls">رفع بيان إكسل</button>'+
       '<button class="btn ghost sm" data-act="printMonthly">طباعة</button>'+
       '<button class="btn ghost sm" data-act="exportExcel">تصدير إكسل</button>'+
     '</div>'+
@@ -520,6 +521,7 @@ document.addEventListener('click', e => {
   else if(a==='exportPdf'){ exportMonthlyPdf(); }
   else if(a==='exportStatement'){ exportMonthlyPdf('total'); }
   else if(a==='importStmt'){ pickStatementPdf(); }
+  else if(a==='importStmtXls'){ pickStatementXlsx(); }
   else if(a==='saveStmtImport'){ saveStmtImport(); }
   else if(a==='exportExcel'){ exportExcel(); }
   else if(a==='backup'){ backup(); }
@@ -769,6 +771,81 @@ async function readStatementPdf(file){
     if(out.length) map[idIt.s] = out.slice(0,15).sort((a,b)=>a-b);
   });
   return { map:map, how:'columns', month:m, year:yr };
+}
+function pickStatementXlsx(){
+  const el = document.createElement('input');
+  el.type = 'file'; el.accept = '.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  el.onchange = () => {
+    const f = el.files && el.files[0];
+    if(!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try{
+        const parsed = parseStatementWorkbook(new Uint8Array(rd.result));
+        showStatementPreview(parsed, f.name);
+      }catch(e){
+        openModal('<h3>مش قادر أقرا الملف</h3><div class="sub">'+esc(e.message||'خطأ')+'</div>'+
+          '<div class="card">لازم الشيت يكون فيه عمود «الرقم القومي» وأعمدة الأيام 1–15 (زي شيت «التقرير الشهري» اللي التطبيق بيصدّره).</div>'+
+          '<div class="btns"><button class="btn" data-act="closeModal">تمام</button></div>');
+      }
+    };
+    rd.readAsArrayBuffer(f);
+  };
+  el.click();
+}
+function parseStatementWorkbook(buf){
+  if(typeof XLSX === 'undefined') throw new Error('مكتبة الإكسل مش محمّلة');
+  const wb = XLSX.read(buf, { type:'array' });
+  const norm = v => normDigits(String(v == null ? '' : v)).trim();
+  for(const name of wb.SheetNames){
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header:1, raw:true, defval:'' });
+    let hdr = null;
+    for(let i=0;i<rows.length;i++){
+      const cells = (rows[i] || []).map(norm);
+      const nidCol = cells.findIndex(c => c.indexOf('القومي') >= 0);
+      if(nidCol < 0) continue;
+      const dayCols = {};
+      cells.forEach((c, ci) => {
+        const v = parseInt(c, 10);
+        if(String(v) === c && v >= 1 && v <= 15 && dayCols[v] === undefined) dayCols[v] = ci;
+      });
+      if(Object.keys(dayCols).length >= 5){
+        hdr = { row:i, nidCol:nidCol, dayCols:dayCols,
+          monthCol: cells.findIndex(c => c.indexOf('الشهر') >= 0),
+          yearCol: cells.findIndex(c => c.indexOf('السنة') >= 0) };
+        break;
+      }
+    }
+    if(!hdr) continue;
+    const map = {};
+    let mm = null, yy = null;
+    for(let i=hdr.row+1;i<rows.length;i++){
+      const cells = (rows[i] || []).map(norm);
+      const nid = (cells[hdr.nidCol] || '').replace(/\D/g, '');
+      if(nid.length !== 14) continue;
+      const days = [];
+      Object.keys(hdr.dayCols).forEach(k => {
+        const raw = cells[hdr.dayCols[k]];
+        if(raw === '' || raw === undefined) return;
+        if(/[,\s]/.test(raw)){ parseDaysInput(raw, 2000, 12).forEach(d => days.push(d)); return; }
+        const v = parseInt(raw, 10);
+        if(!isNaN(v) && v >= 1 && v <= 31) days.push(v);
+      });
+      const uniq = days.filter((d,i) => days.indexOf(d) === i).slice(0,15).sort((a,b)=>a-b);
+      if(!uniq.length) continue;
+      map[nid] = uniq;
+      if(mm === null && hdr.monthCol >= 0){
+        const mn = MONTHS.findIndex(x => (cells[hdr.monthCol] || '').indexOf(x) >= 0);
+        if(mn >= 0) mm = mn + 1;
+      }
+      if(yy === null && hdr.yearCol >= 0){
+        const v = parseInt(cells[hdr.yearCol], 10);
+        if(v > 2000 && v < 2100) yy = v;
+      }
+    }
+    if(Object.keys(map).length) return { map:map, month:mm, year:yy, how:'excel' };
+  }
+  throw new Error('مالقيتش جدول فيه الرقم القومي وأعمدة الأيام');
 }
 function showStatementPreview(parsed, fname){
   const y = parsed.year || ui.mY;
