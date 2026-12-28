@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 44;
+const APP_VERSION = 45;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -161,6 +161,7 @@ $('#modal').addEventListener('click', e => { if(e.target.id === 'modal') closeMo
 /* ---------- router ---------- */
 const TABS = [
   { id:'patients',  ic:'👥', l:'المرضى' },
+  { id:'current',   ic:'💧', l:'مرضى حالين' },
   { id:'monthly',   ic:'🗓️', l:'تقرير شهري' },
   { id:'decisions', ic:'⏳', l:'القرارات' },
   { id:'ks',        ic:'🧾', l:'كشف حساب' },
@@ -168,12 +169,11 @@ const TABS = [
 ];
 let route = 'patients';
 const NOWY = new Date().getFullYear(), NOWM = new Date().getMonth()+1;
-let ui = { pq:'', pfilter:'active', mY:NOWY, mM:NOWM, sq:'', afilter:'all', pFrom:'', pTo:'', pDf:'end',
+let ui = { pq:'', pfilter:'all', cq:'', mY:NOWY, mM:NOWM, sq:'', afilter:'all', pFrom:'', pTo:'', pDf:'end',
   ksQ:'', ksNid:'', ksFY: NOWY, ksFM: 1, ksTY: NOWY, ksTM: NOWM };
 
 function saveNav(){
-  try{ const navUi = Object.assign({}, ui); delete navUi.pfilter;
-    sessionStorage.setItem('ghasil_nav', JSON.stringify({ route: route, ui: navUi, y: (window.scrollY||0) })); }catch(e){}
+  try{ sessionStorage.setItem('ghasil_nav', JSON.stringify({ route: route, ui: ui, y: (window.scrollY||0) })); }catch(e){}
   try{
     if(history.replaceState && location.hash !== '#' + route) history.replaceState(null, '', '#' + route);
   }catch(e){}
@@ -184,6 +184,8 @@ function go(r){
   window.scrollTo(0,0); render();
 }
 function renderTabs(){
+  $('#tabs').style.gridTemplateColumns = 'repeat(' + TABS.length + ',1fr)';
+  $('#tabs').classList.toggle('many', TABS.length > 5);
   $('#tabs').innerHTML = TABS.map(t =>
     '<button data-act="go" data-r="'+t.id+'" class="'+(route===t.id?'on':'')+'"><span class="ic">'+t.ic+'</span>'+t.l+'</button>'
   ).join('');
@@ -193,6 +195,7 @@ function render(){
   $('#ver').textContent = versionLabel();
   const v = $('#view');
   if(route==='patients') v.innerHTML = viewPatients();
+  else if(route==='current') v.innerHTML = viewCurrent();
   else if(route==='monthly') v.innerHTML = viewMonthly();
   else if(route==='decisions') v.innerHTML = viewDecisions();
   else if(route==='more') v.innerHTML = viewMore();
@@ -293,6 +296,28 @@ function viewPatients(){
     '<button class="btn ghost sm" data-act="go" data-r="search">بحث شامل</button>'+
   '</div>'+
   (rows || '<div class="empty">مفيش نتائج</div>')+
+  '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>';
+}
+function viewCurrent(){
+  const all = activePatients();
+  const q = (ui.cq || '').trim();
+  let list = all;
+  if(q) list = list.filter(p => (p.name||'').includes(q) || (p.nid||'').includes(q) || (p.user||'').includes(q));
+  const rows = list.slice(0, 300).map(p => {
+    const st = statusOf(p);
+    return '<div class="rowline" data-act="edit" data-id="'+p.id+'">'+
+      '<div style="min-width:0"><div class="nm">'+esc(p.name)+'</div>'+
+      '<div class="meta">'+esc(p.nid)+' · '+esc(p.user||'بدون يوزر')+' · '+(p.end?('ينتهي '+fmt(p.end)):'بدون تاريخ')+'</div>'+
+      (p.notes?'<div class="meta" style="color:#2E7D32">'+esc(p.notes)+'</div>':'')+'</div>'+
+      '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
+  }).join('');
+  return ''+
+  '<div class="card" style="padding:12px;margin-bottom:10px;background:#EAF6F3;border:1px solid #CBE7E0">'+
+    '<div style="font-size:14px;font-weight:800;color:#12343F">عدد المرضى الحاليين: <span style="font-size:18px;color:#2E9E8F">'+all.length+'</span></div>'+
+    '<div class="sub" style="margin:4px 0 0">اللي حالتهم مش «خارج» — اللي بيغسلوا حالياً.</div>'+
+  '</div>'+
+  '<div class="searchbar"><input type="text" id="cq" placeholder="ابحث بالاسم أو الرقم القومي أو اليوزر" value="'+esc(ui.cq)+'"></div>'+
+  (rows || '<div class="empty">مفيش مرضى حالين</div>')+
   '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>';
 }
 function kpi(l, n, cls){ return '<div class="kpi '+cls+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>'; }
@@ -1149,6 +1174,7 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   if(e.target.id==='pq'){ ui.pq = e.target.value; const pos = e.target.selectionStart; render(); const el = $('#pq'); if(el){ el.focus(); el.setSelectionRange(pos,pos); } }
   if(e.target.id==='ks_q'){ ui.ksQ = e.target.value; const pos = e.target.selectionStart; render(); const el = $('#ks_q'); if(el){ el.focus(); el.setSelectionRange(pos,pos); } }
+  if(e.target.id==='cq'){ ui.cq = e.target.value; const pos = e.target.selectionStart; render(); const el = $('#cq'); if(el){ el.focus(); el.setSelectionRange(pos,pos); } }
   if(e.target.id==='sq'){ ui.sq = e.target.value; const pos = e.target.selectionStart; render(); const el = $('#sq'); if(el){ el.focus(); el.setSelectionRange(pos,pos); } }
 });
 document.addEventListener('change', e => {
@@ -2083,7 +2109,7 @@ function viewWelcome(){
   try{ savedNav = JSON.parse(sessionStorage.getItem('ghasil_nav') || 'null'); }catch(e){}
   if(savedNav && savedNav.ui) ui = Object.assign(ui, savedNav.ui);
   const h = (location.hash||'').replace('#','') || (savedNav ? savedNav.route : '');
-  if(h && (['patients','monthly','decisions','more','ks','gov','archive','renew','search','dash','settings'].indexOf(h)>=0)) route = h;
+  if(h && (['patients','current','monthly','decisions','more','ks','gov','archive','renew','search','dash','settings'].indexOf(h)>=0)) route = h;
   if((location.search||'').indexOf('print=1') >= 0){
     const q = new URLSearchParams(location.search);
     ui.mM = +(q.get('m') || ui.mM); ui.mY = +(q.get('y') || ui.mY);
