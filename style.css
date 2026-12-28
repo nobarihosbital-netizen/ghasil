@@ -118,7 +118,8 @@ body.preview-print .ptitle{text-align:center;font-size:14px;font-weight:800;marg
 }
 
 /* خلايا أوسع عشان الكتابة بالإيد في الطباعة */
-table.tbl.tall td{height:32px;padding:1px 2px;vertical-align:middle;font-size:10px}
+table.tbl.tall{table-layout:fixed;width:100%}
+table.tbl.tall td{height:32px;padding:1px 2px;vertical-align:middle;font-size:10px;overflow:hidden}
 table.tbl.tall th{padding:4px 2px;font-size:9.5px}
 body.preview-print table.tbl.tall td{height:32px}
 @media print{ table.tbl.tall td{height:32px} }

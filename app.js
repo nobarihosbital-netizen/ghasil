@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -570,12 +570,16 @@ function buildPrint(mode){
   const total = list.reduce((a,p)=>a+sessionsOf(p.nid,y,m).length,0);
   const foot = '<tr><td colspan="5"><b>الإجمالي الكلي</b></td>'+Array.from({length:15},()=>'<td></td>').join('')+
     '<td>'+(uptoTotal ? '' : '<b>'+total+'</b>')+'</td>'+(uptoTotal ? '' : '<td colspan="2"></td>')+'</tr>';
+  const widths = uptoTotal
+    ? [4, 12, 17, 6, 4].concat(Array(15).fill(3.4)).concat([6])          // م، قومي، اسم، شهر، سنة، 15 يوم، إجمالي
+    : [3.5, 11, 13, 5, 4].concat(Array(15).fill(2.8)).concat([5, 6, 10.5]);
+  const cols = '<colgroup>'+widths.map(w => '<col style="width:'+w+'%">').join('')+'</colgroup>';
   const signs = '<div class="pfoot">'+
       '<div class="pf-item"><div class="pf-lbl">المختص</div><div class="pf-line"></div></div>'+
       '<div class="pf-item"><div class="pf-lbl">يعتمد مدير مستشفى</div><div class="pf-line"></div></div>'+
     '</div>';
-  window.__printParts = { head:head, th:th, rows:rowArr, foot:foot, signs:signs };
-  $('#printArea').innerHTML = head+'<table class="tbl tall"><thead>'+th+'</thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table>'+signs;
+  window.__printParts = { head:head, th:th, rows:rowArr, foot:foot, signs:signs, cols:cols };
+  $('#printArea').innerHTML = head+'<table class="tbl tall">'+cols+'<thead>'+th+'</thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table>'+signs;
 }
 function printMonthly(mode){ buildPrint(mode); window.print(); }
 
@@ -617,7 +621,7 @@ async function exportMonthlyPdf(mode){
     for(let pi=0; pi<chunks.length; pi++){
       const isLast = (pi === chunks.length - 1);
       el.innerHTML = (parts.head || '') +
-        '<table class="tbl tall"><thead>'+(parts.th || '')+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
+        '<table class="tbl tall">'+(parts.cols || '')+'<thead>'+(parts.th || '')+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
         (isLast ? '<tfoot>'+(parts.foot || '')+'</tfoot>' : '')+'</table>';
       await sleep(40);
       const cv = await h2c(el);
