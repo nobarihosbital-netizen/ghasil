@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 45;
+const APP_VERSION = 46;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -299,7 +299,7 @@ function viewPatients(){
   '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>';
 }
 function viewCurrent(){
-  const all = activePatients();
+  const all = S.patients.filter(p => p.cur === true);
   const q = (ui.cq || '').trim();
   let list = all;
   if(q) list = list.filter(p => (p.name||'').includes(q) || (p.nid||'').includes(q) || (p.user||'').includes(q));
@@ -311,14 +311,21 @@ function viewCurrent(){
       (p.notes?'<div class="meta" style="color:#2E7D32">'+esc(p.notes)+'</div>':'')+'</div>'+
       '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
   }).join('');
+  const at = S.settings.curAt ? ('آخر رفع: '+fmt(S.settings.curAt)) : 'لسه ما اترفعش ملف';
+  const empty = S.settings.curAt ? 'مفيش مرضى حالين في الملف اللي اترفع' : 'ارفع ملف المرضى اللي بيغسلوا (إكسل) عشان التاب يبان';
   return ''+
   '<div class="card" style="padding:12px;margin-bottom:10px;background:#EAF6F3;border:1px solid #CBE7E0">'+
     '<div style="font-size:14px;font-weight:800;color:#12343F">عدد المرضى الحاليين: <span style="font-size:18px;color:#2E9E8F">'+all.length+'</span></div>'+
-    '<div class="sub" style="margin:4px 0 0">اللي حالتهم مش «خارج» — اللي بيغسلوا حالياً.</div>'+
+    '<div class="sub" style="margin:4px 0 0">اللي في ملف المرضى اللي بيغسلوا — '+esc(at)+'</div>'+
   '</div>'+
-  '<div class="searchbar"><input type="text" id="cq" placeholder="ابحث بالاسم أو الرقم القومي أو اليوزر" value="'+esc(ui.cq)+'"></div>'+
-  (rows || '<div class="empty">مفيش مرضى حالين</div>')+
-  '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>';
+  '<div class="btns" style="margin-bottom:10px">'+
+    '<label class="btn teal sm filelabel">📥 رفع ملف المرضى الحاليين (إكسل)'+
+      '<input type="file" class="fileinput" data-mode="cur" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
+    '</label>'+
+  '</div>'+
+  (all.length ? '<div class="searchbar"><input type="text" id="cq" placeholder="ابحث بالاسم أو الرقم القومي أو اليوزر" value="'+esc(ui.cq)+'"></div>' : '')+
+  (rows || '<div class="empty">'+esc(empty)+'</div>')+
+  (list.length ? '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>' : '');
 }
 function kpi(l, n, cls){ return '<div class="kpi '+cls+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>'; }
 function chip(id, label, cur){ return '<button class="btn '+(cur===id?'':'ghost')+' sm" data-act="pfilter" data-f="'+id+'">'+label+'</button>'; }
@@ -1586,6 +1593,7 @@ function handleFile(file, mode){
       } else {
         const buf = new Uint8Array(await readFileBuffer(file));
         if(mode === 'sess') importSessionsWorkbook(buf);
+        else if(mode === 'cur') importCurrentList(buf);
         else importWorkbook(buf);
       }
     }catch(err){
@@ -2017,6 +2025,47 @@ async function exportMonthFilePdf(){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   showToast('الـPDF نزل على الجهاز');
+}
+
+function normNid(v){ return String(v==null ? '' : v).replace(/\D/g,''); }
+
+/* ملف المرضى اللي بيغسلوا فعلاً — يتحدد بالرقم القومي على تاب المرضى */
+function importCurrentList(buf){
+  const wb = XLSX.read(buf, { type:'array', cellDates:true, dense:true });
+  const nrm = n => String(n).replace(/\s+/g,'');
+  let si = wb.SheetNames.findIndex(n => nrm(n) === 'اساسي');
+  if(si < 0) si = wb.SheetNames.findIndex(n => /اساس|المرضىالحاليين|الحاليين/.test(nrm(n)));
+  if(si < 0) si = 0;
+  const rows = sheetRows(wb.Sheets[wb.SheetNames[si]]);
+  let col = -1, hdr = -1;
+  for(let i=0; i<Math.min(rows.length, 10) && col < 0; i++){
+    const r = rows[i] || [];
+    for(let j=0; j<r.length; j++){
+      const t = txt(r[j]);
+      if(t.indexOf('الرقم القومي') >= 0 || t === 'الرقم القومى'){ col = j; hdr = i; break; }
+    }
+  }
+  if(col < 0){ col = 1; hdr = 3; }
+  const ids = new Set();
+  for(let i=hdr+1; i<rows.length; i++){
+    const v = normNid((rows[i]||[])[col]);
+    if(v.length >= 10) ids.add(v);
+  }
+  if(!ids.size) throw new Error('مفيش أرقام قومية في الملف');
+  let matched = 0;
+  const seen = new Set();
+  S.patients.forEach(p => {
+    const k = normNid(p.nid);
+    const on = ids.has(k);
+    p.cur = on;
+    if(on){ matched++; seen.add(k); }
+  });
+  S.settings.curAt = todayISO();
+  S.settings.curTotal = ids.size;
+  save(); render(); closeModal();
+  const missing = ids.size - seen.size;
+  alert('تم: ' + matched + ' مريض حالي اتحددوا من أصل ' + ids.size + ' رقم في الملف.' +
+    (missing > 0 ? '\n' + missing + ' رقم في الملف مش موجودين في تاب المرضى.' : ''));
 }
 
 function importWorkbook(buf){
