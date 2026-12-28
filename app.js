@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 50;
+const APP_VERSION = 51;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -255,8 +255,6 @@ function filteredPatients(){
   return list;
 }
 function viewPatients(){
-  const all = S.patients, act = activePatients();
-  const c = k => all.filter(p => statusOf(p).k === k).length;
   const list = filteredPatients();
   const rows = list.slice(0, 300).map(p => {
     const st = statusOf(p);
@@ -267,75 +265,14 @@ function viewPatients(){
       (p.notes?'<div class="meta" style="color:#2E7D32">'+esc(p.notes)+'</div>':'')+'</div>'+
       '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
   }).join('');
-  const archRows = (ui.pq.trim() ? S.archive.filter(a2 => (a2.name||'').includes(ui.pq.trim()) || (a2.nid||'').includes(ui.pq.trim())) : [])
-    .slice(0, 50).map(a2 => '<div class="rowline"><div style="min-width:0"><div class="nm">'+esc(a2.name)+'</div>'+
-      '<div class="meta">'+esc(a2.nid)+' · أرشيف · '+esc(a2.reason||'غير محدد')+'</div></div>'+
-      '<div class="side"><span class="pill p-exit">أرشيف</span></div></div>').join('');
   return ''+
-  '<div class="kpis">'+
-    kpi('إجمالي', all.length, 'blue')+kpi('شغالين', act.length, 'green')+
-    kpi('سليم', c('ok'), 'green')+kpi('قرب ينتهي', c('near'), 'amber')+
-    kpi('منتهي', c('exp'), 'red')+kpi('خارج', c('exit'), 'grey')+
-  '</div>'+
-  '<div class="searchbar"><input type="text" id="pq" placeholder="ابحث بالاسم أو الرقم القومي أو اليوزر" value="'+esc(ui.pq)+'"></div>'+
-  '<div class="card" style="padding:10px;margin-bottom:10px">'+
-    '<div class="sub" style="margin:0 0 6px">فلترة بالتاريخ وتصدير القائمة</div>'+
-    '<div class="grid2">'+
-      '<div><label>من تاريخ</label><input type="date" id="p_from" value="'+esc(ui.pFrom)+'"></div>'+
-      '<div><label>إلى تاريخ</label><input type="date" id="p_to" value="'+esc(ui.pTo)+'"></div>'+
-    '</div>'+
-    '<label>الفلتر على</label><select id="p_df">'+
-      '<option value="end"'+(ui.pDf==='end'?' selected':'')+'>انتهاء القرار</option>'+
-      '<option value="start"'+(ui.pDf==='start'?' selected':'')+'>بداية القرار</option>'+
-      '<option value="exit"'+(ui.pDf==='exit'?' selected':'')+'>تاريخ الخروج</option>'+
-    '</select>'+
-    '<div class="btns" style="margin-top:8px">'+
-      '<button class="btn teal sm" data-act="listPdf">PDF للقائمة</button>'+
-      '<button class="btn sm" data-act="listExcel">إكسل للقائمة</button>'+
-    '</div>'+
-    (dateFilterActive() ? '<div class="sub" style="margin:8px 0 0">الفلتر: '+esc(dateFilterLabel())+' — <b>'+list.length+'</b> حالة</div>' : '')+
-  '</div>'+
-  '<div class="btns" style="margin-bottom:10px">'+
-    chip('all','الكل',ui.pfilter)+chip('active','شغالين',ui.pfilter)+
-  '</div>'+
   '<div class="btns" style="margin-bottom:10px">'+
     '<label class="btn ghost sm filelabel">📥 رفع ملف الجلسات'+
       '<input type="file" class="fileinput" data-mode="sess" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
     '</label>'+
   '</div>'+
-  (rows || '<div class="empty">مفيش نتائج</div>')+
-  (archRows ? '<div class="sub" style="margin:12px 0 6px;font-weight:700">في الأرشيف</div>'+archRows : '')+
+  (rows || '<div class="empty">مفيش مرضى</div>')+
   '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>';
-}
-function viewCurrent(){
-  const all = currentPatients();
-  const q = (ui.cq || '').trim();
-  let list = all;
-  if(q) list = list.filter(p => (p.name||'').includes(q) || (p.nid||'').includes(q) || (p.user||'').includes(q));
-  const rows = list.slice(0, 300).map(p => {
-    const st = statusOf(p);
-    return '<div class="rowline" data-act="edit" data-id="'+p.id+'">'+
-      '<div style="min-width:0"><div class="nm">'+esc(p.name)+'</div>'+
-      '<div class="meta">'+esc(p.nid)+' · '+esc(p.user||'بدون يوزر')+' · '+(p.end?('ينتهي '+fmt(p.end)):'بدون تاريخ')+'</div>'+
-      (p.notes?'<div class="meta" style="color:#2E7D32">'+esc(p.notes)+'</div>':'')+'</div>'+
-      '<div class="side"><span class="pill '+st.cls+'">'+st.label+'</span></div></div>';
-  }).join('');
-  const at = S.settings.curAt ? ('آخر رفع: '+fmt(S.settings.curAt)) : 'لسه ما اترفعش ملف';
-  const empty = S.settings.curAt ? 'مفيش مرضى حالين في الملف اللي اترفع' : 'ارفع ملف المرضى اللي بيغسلوا (إكسل) عشان التاب يبان';
-  return ''+
-  '<div class="card" style="padding:12px;margin-bottom:10px;background:#EAF6F3;border:1px solid #CBE7E0">'+
-    '<div style="font-size:14px;font-weight:800;color:#12343F">عدد المرضى الحاليين: <span style="font-size:18px;color:#2E9E8F">'+all.length+'</span></div>'+
-    '<div class="sub" style="margin:4px 0 0">اللي في ملف المرضى اللي بيغسلوا — '+esc(at)+'</div>'+
-  '</div>'+
-  '<div class="btns" style="margin-bottom:10px">'+
-    '<button class="btn teal sm" data-act="new">+ مريض جديد</button>'+
-    '<label class="btn ghost sm filelabel">📥 رفع ملف المرضى الحاليين (إكسل)'+
-      '<input type="file" class="fileinput" data-mode="cur" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
-    '</label>'+
-  '</div>'+
-  (all.length ? '<div class="searchbar"><input type="text" id="cq" placeholder="ابحث بالاسم أو الرقم القومي أو اليوزر" value="'+esc(ui.cq)+'"></div>' : '')+
-  (rows || '<div class="empty">'+esc(empty)+'</div>')+
-  (list.length ? '<div class="sub" style="text-align:center;margin-top:8px">بيظهر '+Math.min(list.length,300)+' من '+list.length+'</div>' : '');
 }
 function kpi(l, n, cls){ return '<div class="kpi '+cls+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>'; }
 function chip(id, label, cur){ return '<button class="btn '+(cur===id?'':'ghost')+' sm" data-act="pfilter" data-f="'+id+'">'+label+'</button>'; }
