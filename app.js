@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 61;
+const APP_VERSION = 63;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -613,6 +613,7 @@ function viewKS(){
         '<button class="btn sm" data-act="ksXls"'+(p?'':' disabled style="opacity:.45"')+'>كشف إكسل</button>'+
       '</div>'+
       '<button class="btn teal sm" data-act="ksFull" style="width:100%;margin-top:8px'+(p?'':';opacity:.45')+'"'+(p?'':' disabled')+'>تحميل بيان كامل — PDF أو إكسل</button>'+
+      '<button class="btn sm" data-act="ksTwoSheets" style="width:100%;margin-top:8px">تحميل إكسل — بيان الجلسات + كشف الحساب</button>'+
       (p ? '' : '<div class="sub" style="text-align:center;margin-top:8px">اكتب الرقم القومي فوق الأول</div>')+
     '</div>';
   /* ٣) قائمة المرضى تحت */
@@ -1123,6 +1124,84 @@ async function exportFullStatementPdf(){
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   showToast('الـPDF نزل على الجهاز');
 }
+/* ===== إكسل شيتين: بيان الجلسات الكامل + كشف حساب بالبحث ===== */
+function xlSerial(y, m, d){
+  return Math.round((Date.UTC(y, (m||1)-1, d||1) - Date.UTC(1899, 11, 30)) / 86400000);
+}
+function allSessionsRows(){
+  const out = [];
+  sortByGov(S.patients.slice()).forEach(p => {
+    const gl = govOfPatient(p).label;
+    sessionMonths(p.nid).slice().sort((a,b)=>(a.y*12+a.m)-(b.y*12+b.m)).forEach(x => {
+      const days = sessionsOf(p.nid, x.y, x.m).slice().sort((a,b)=>a-b);
+      out.push({ name:p.name, nid:p.nid, gov:gl, y:x.y, m:x.m, days:days, count: days.length || x.c });
+    });
+  });
+  return out;
+}
+function addSessionsAndSearchSheets(wb){
+  const rows = allSessionsRows();
+  if(!rows.length) return false;
+  const h2 = S.settings.header2 || 'مستشفى النوبارية المركزي';
+
+  /* ---------- شيت: بيان الجلسات الكامل ---------- */
+  const head1 = ['م','الاسم','الرقم القومي','الجهة','الشهر','السنة','التاريخ']
+    .concat(Array.from({length:15},(_,i)=>String(i+1))).concat(['الإجمالي']);
+  const aoa1 = [head1.map(scell)];
+  rows.forEach((r,i) => {
+    aoa1.push([i+1, scell(r.name), scell(r.nid), scell(r.gov), scell(MONTHS[r.m-1]), r.y, xlSerial(r.y, r.m, 1)]
+      .concat(Array.from({length:15},(_,k)=> r.days[k] || ''))
+      .concat([r.count]));
+  });
+  const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
+  for(let i=2; i<=aoa1.length; i++){ const c = ws1['G'+i]; if(c) c.z = 'dd/mm/yyyy'; }
+  ws1['!cols'] = [5,30,17,14,10,8,12].concat(Array(15).fill(4)).concat([9]).map(w => ({ wch:w }));
+  ws1['!autofilter'] = { ref: 'A1:W'+aoa1.length };
+  XLSX.utils.book_append_sheet(wb, ws1, 'بيان الجلسات');
+
+  /* ---------- شيت: كشف حساب (بحث بالرقم القومي والفترة) ---------- */
+  const seen = {}, months = [];
+  rows.forEach(r => { const k = r.y*12 + r.m; if(!seen[k]){ seen[k] = 1; months.push({ y:r.y, m:r.m }); } });
+  months.sort((a,b)=>(a.y*12+a.m)-(b.y*12+b.m));
+  const f0 = months[0] || { y:2026, m:1 }, l0 = months[months.length-1] || { y:2026, m:12 };
+  const SH = "'بيان الجلسات'!";
+  const aoa2 = [];
+  aoa2.push([scell(h2)]);
+  aoa2.push([scell('كشف حساب جلسات الغسيل الكلوي — اكتب الرقم القومي والفترة، والنتيجة بتتحسب لوحدها')]);
+  aoa2.push([]);
+  aoa2.push([scell('الرقم القومي'), scell('')]);
+  aoa2.push([scell('من تاريخ'), { t:'n', v: xlSerial(f0.y, f0.m, 1), z:'dd/mm/yyyy' }]);
+  aoa2.push([scell('إلى تاريخ'), { t:'n', v: xlSerial(l0.y, l0.m, 1), z:'dd/mm/yyyy' }]);
+  aoa2.push([]);
+  const nidRef = 'TEXT($B$4,"0")';
+  const rng = SH+'$G:$G,">="&$B$5,'+SH+'$G:$G,"<="&$B$6';
+  aoa2.push([scell('الاسم'), { t:'s', f:'IF($B$4="","",IFERROR(INDEX('+SH+'$B:$B,MATCH('+nidRef+','+SH+'$C:$C,0)),"مش موجود"))' }]);
+  aoa2.push([scell('الجهة'), { t:'s', f:'IF($B$4="","",IFERROR(INDEX('+SH+'$D:$D,MATCH('+nidRef+','+SH+'$C:$C,0)),""))' }]);
+  aoa2.push([scell('عدد الجلسات في الفترة'), { t:'n', f:'IF($B$4="","",SUMIFS('+SH+'$W:$W,'+SH+'$C:$C,'+nidRef+','+rng+'))' }]);
+  aoa2.push([scell('عدد الشهور اللي فيها جلسات'), { t:'n', f:'IF($B$4="","",COUNTIFS('+SH+'$C:$C,'+nidRef+','+SH+'$W:$W,">0",'+rng+'))' }]);
+  aoa2.push([]);
+  aoa2.push([scell('م'), scell('الشهر'), scell('السنة'), scell('عدد الجلسات')]);
+  const firstDataRow = aoa2.length + 1;
+  months.forEach((x, i) => {
+    const rn = firstDataRow + i;
+    aoa2.push([i+1, scell(MONTHS[x.m-1]), x.y, { t:'n', f:'IF($B$4="","",SUMIFS('+SH+'$W:$W,'+SH+'$C:$C,'+nidRef+','+SH+'$E:$E,$B'+rn+','+SH+'$F:$F,$C'+rn+','+rng+'))' }]);
+  });
+  const lastDataRow = firstDataRow + months.length - 1;
+  aoa2.push([scell('الإجمالي'), scell(''), scell(''), { t:'n', f:'IF($B$4="","",SUM(D'+firstDataRow+':D'+lastDataRow+'))' }]);
+  const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
+  ws2['!cols'] = [22, 14, 10, 14].map(w => ({ wch:w }));
+  ws2['!merges'] = [{ s:{r:0,c:0}, e:{r:0,c:3} }, { s:{r:1,c:0}, e:{r:1,c:3} }];
+  XLSX.utils.book_append_sheet(wb, ws2, 'كشف حساب');
+  return true;
+}
+function exportTwoSheetsExcel(){
+  if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
+  if(!allSessionsRows().length){ alert('مفيش جلسات مسجّلة'); return; }
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views:[{ RTL:true }], CalcPr:{ fullCalcOnLoad:true } };
+  addSessionsAndSearchSheets(wb);
+  XLSX.writeFile(wb, 'بيان الجلسات وكشف الحساب.xlsx');
+}
 function viewMore(){
   const items = [
     ['ks','🧾','كشف حساب','بيان جلسات لمريض واحد من فترة لفترة'],
@@ -1355,6 +1434,7 @@ document.addEventListener('click', e => {
   else if(a==='ksFull'){ fullStatementMenu(); }
   else if(a==='ksFullPdf'){ closeModal(); exportFullStatementPdf(); }
   else if(a==='ksFullXls'){ closeModal(); exportFullStatementXlsx(); }
+  else if(a==='ksTwoSheets'){ exportTwoSheetsExcel(); }
   else if(a==='exportExcel'){ exportExcel(); }
   else if(a==='listPdf'){ exportListPdf(); }
   else if(a==='listExcel'){ exportListExcel(); }
@@ -1728,6 +1808,9 @@ function exportExcel(){
   const ws6 = XLSX.utils.aoa_to_sheet(a6);
   ws6['!cols'] = [5,28,17,12,12,12,14,12,11,30].map(w => ({wch:w}));
   XLSX.utils.book_append_sheet(wb, ws6, 'أرشيف المحوّلين');
+
+  // بيان الجلسات + كشف حساب (شيت لكل تاب)
+  try{ addSessionsAndSearchSheets(wb); }catch(e){}
 
   XLSX.writeFile(wb, 'نظام الغسيل الكلوي.xlsx');
 }
