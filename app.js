@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 79;
+const APP_VERSION = 80;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -717,34 +717,66 @@ function ks3Rows(){
     return { label: MONTHS[mo.m-1] + ' ' + mo.y, n: n > 0 ? String(n) : '—' };
   });
 }
-let __pendingFile = null;
-async function saveBytes(bytes, fname, mime){
+let __pendingFile = null, __pendingName = '', __saveErr = '';
+function isIOS(){
+  const ua = navigator.userAgent || '';
+  return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function saveErrText(e){
+  if(!e) return '';
+  return String(e.name || 'خطأ') + (e.message ? (' — ' + String(e.message).slice(0, 90)) : '');
+}
+function makeFile(bytes, fname, mime){
   const type = mime || 'application/octet-stream';
-  const blob = new Blob([bytes], { type: type });
-  let file = null;
-  try{ file = new File([blob], fname, { type: type }); }catch(e){ file = null; }
-  __pendingFile = file || blob;
-  __pendingFile.__name = fname;
-  if(navigator.share && file){
-    try{
-      if(!navigator.canShare || navigator.canShare({ files:[file] })){
-        await navigator.share({ files:[file] });
-        showToast('الملف جاهز');
-        return;
-      }
-    }catch(e){ if(e && e.name === 'AbortError') return; }
+  try{ return new File([bytes], fname, { type: type }); }
+  catch(e){
+    try{ return new File([new Blob([bytes], { type: type })], fname, { type: type }); }
+    catch(e2){ return null; }
   }
+}
+async function shareFile(f){
+  if(!navigator.share || !f) return 'fail';
+  try{ await navigator.share({ files:[f], title: f.name || __pendingName }); return 'ok'; }
+  catch(e){
+    if(e && e.name === 'AbortError') return 'abort';
+    __saveErr = saveErrText(e);
+    return 'fail';
+  }
+}
+function saveModal(fname){
   openModal('<h3 style="margin:0 0 6px">الملف جاهز</h3>'+
     '<div class="sub" style="word-break:break-word">'+esc(fname)+'</div>'+
     '<button class="btn teal" data-act="savePending" style="width:100%;margin-top:12px">حفظ الملف</button>'+
     '<div class="sub" style="margin-top:8px;text-align:center">على الآيفون: «حفظ في الملفات» ← «التنزيلات». لو سأل: اختار «استبدال».</div>'+
+    ((__saveErr || window.__xlErr) ? '<div class="sub" style="margin-top:6px;text-align:center;color:#B3261E">'+esc([__saveErr, window.__xlErr ? ('xlsx: '+window.__xlErr) : ''].filter(Boolean).join(' · '))+'</div>' : '')+
     '<div style="margin-top:8px"><button class="btn ghost sm" data-act="closeModal" style="width:100%">إلغاء</button></div>');
+}
+async function saveBytes(bytes, fname, mime){
+  __saveErr = '';
+  __pendingName = fname;
+  __pendingFile = makeFile(bytes, fname, mime);
+  let r = await shareFile(__pendingFile);
+  if(r === 'ok'){ showToast('تم — لو سأل: اختار «استبدال»'); return; }
+  if(r === 'abort') return;
+  if(mime && mime !== 'application/octet-stream'){
+    const alt = makeFile(bytes, fname, 'application/octet-stream');
+    if(alt){
+      __pendingFile = alt;
+      const r2 = await shareFile(alt);
+      if(r2 === 'ok'){ showToast('تم — لو سأل: اختار «استبدال»'); return; }
+      if(r2 === 'abort') return;
+    }
+  }
+  saveModal(fname);
 }
 async function savePending(){
   const f = __pendingFile;
   if(!f) return;
-  const nm = f.__name || f.name || 'ملف';
-  if(window.showSaveFilePicker){
+  const nm = __pendingName || f.name || 'ملف';
+  const r = await shareFile(f);
+  if(r === 'ok'){ closeModal(); showToast('تم — لو سأل: اختار «استبدال»'); return; }
+  if(r === 'abort') return;
+  if(!isIOS() && window.showSaveFilePicker){
     try{
       const h = await window.showSaveFilePicker({ suggestedName: nm });
       const w = await h.createWritable();
@@ -755,21 +787,17 @@ async function savePending(){
       return;
     }catch(e){ if(e && e.name === 'AbortError') return; }
   }
-  if(navigator.share && typeof File !== 'undefined' && f instanceof File){
-    try{
-      await navigator.share({ files:[f] });
-      closeModal();
-      showToast('الملف اتحفظ');
-      return;
-    }catch(e){ if(e && e.name === 'AbortError') return; }
+  if(!isIOS()){
+    const url = URL.createObjectURL(f);
+    const a = document.createElement('a');
+    a.href = url; a.download = nm; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    closeModal();
+    showToast('الملف نزل — الملفات ← التنزيلات');
+    return;
   }
-  const url = URL.createObjectURL(f);
-  const a = document.createElement('a');
-  a.href = url; a.download = nm; a.rel = 'noopener';
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  closeModal();
-  showToast('الملف نزل — لو مش لاقيه: الملفات ← التنزيلات');
+  saveModal(nm);
 }
 
 /* ---- كاتب xlsx بسيط مع تنسيق (SheetJS المجاني بيرمي الأنماط) ---- */
@@ -832,7 +860,7 @@ function ks3Styles(){
     '<border><left/><right/><top/>'+line('bottom','FFCBDDE2')+'<diagonal/></border>',
     '<border><left/><right/><top style="medium"><color rgb="FF1B5E6E"/></top><bottom/><diagonal/></border>',
     '<border><left/><right/><top style="medium"><color rgb="FF1B5E6E"/></top><bottom style="medium"><color rgb="FF1B5E6E"/></bottom><diagonal/></border>'];
-  const xf = (f, fill, b, h, v, wrap) => '<xf numFmtId="0" fontId="'+f+'" fillId="'+fill+'" borderId="'+b+'" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="'+h+'" vertical="'+(v||'center')+'"'+(wrap?' wrapText="1"':'')+'/></xf>';
+  const xf = (f, fill, b, h, v, wrap) => '<xf numFmtId="0" fontId="'+f+'" fillId="'+fill+'" borderId="'+b+'" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyNumberFormat="1"><alignment horizontal="'+h+'" vertical="'+(v||'center')+'"'+(wrap?' wrapText="1"':'')+'/></xf>';
   const xfs = [xf(0,0,0,'right','center'),
     xf(1,0,0,'center','center'), xf(2,0,0,'center','center'),
     xf(3,2,1,'center','center'), xf(3,2,1,'center','center'),
@@ -982,22 +1010,7 @@ async function exportKSPdf(){
   el.innerHTML = '';
   const fname = ksFname('pdf');
   const blob = pdf.output('blob');
-  try{
-    const file = new File([blob], fname, { type:'application/pdf' });
-    if(navigator.canShare && navigator.canShare({ files:[file] })){
-      await navigator.share({ files:[file], title: fname });
-      showToast('الـPDF جاهز — اختار «حفظ في الملفات»');
-      return;
-    }
-  }catch(e){
-    if(e && e.name === 'AbortError') return;
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = fname;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  showToast('الـPDF نزل على الجهاز');
+  await saveBytes(blob, fname, 'application/pdf');
 }
 /* ===== بيان كامل لمريض واحد: الاسم + الرقم القومي + كل الجلسات المسجّلة ===== */
 function fullStatementRows(nid){
@@ -1084,7 +1097,7 @@ function exportFullStatementXlsx(){
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views:[{ RTL:true }] };
   XLSX.utils.book_append_sheet(wb, ws, 'بيان كامل');
-  XLSX.writeFile(wb, fullFname('xlsx'));
+  xlsxSaveWithPickers(wb, fullFname('xlsx'));
 }
 async function exportFullStatementPdf(){
   const p = S.patients.find(x => x.nid === ui.ksNid);
@@ -1144,22 +1157,7 @@ async function exportFullStatementPdf(){
   document.body.classList.remove('preview-print');
   const fname = fullFname('pdf');
   const blob = pdf.output('blob');
-  try{
-    const file = new File([blob], fname, { type:'application/pdf' });
-    if(navigator.canShare && navigator.canShare({ files:[file] })){
-      await navigator.share({ files:[file], title: fname });
-      showToast('الـPDF جاهز — اختار «حفظ في الملفات»');
-      return;
-    }
-  }catch(e){
-    if(e && e.name === 'AbortError') return;
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = fname;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  showToast('الـPDF نزل على الجهاز');
+  await saveBytes(blob, fname, 'application/pdf');
 }
 /* ===== إكسل شيتين: بيان الجلسات الكامل + كشف حساب بالبحث ===== */
 function xlSerial(y, m, d){
@@ -1208,7 +1206,7 @@ function addSessionsAndSearchSheets(wb){
   const nCols = 4 + months.length;
   const aoa1 = [];
   aoa1.push([scell(h2 + ' — بيان الجلسات (عدد الجلسات لكل شهر)')]);
-  const yearRow = [scell(''), scell(''), scell(''), scell('')];
+  const yearRow = [null, null, null, null];
   months.forEach((x,i) => { yearRow.push(i === 0 || months[i-1].y !== x.y ? scell(String(x.y)) : scell('')); });
   aoa1.push(yearRow);
   const head1 = ['م','الرقم القومي','الاسم','الجهة'].map(scell);
@@ -1216,7 +1214,7 @@ function addSessionsAndSearchSheets(wb){
   aoa1.push(head1);
   pts.forEach((p,i) => {
     const row = [i+1, scell(p.nid), scell(p.name), scell(govOfPatient(p).label)];
-    months.forEach(x => row.push(monthCount(p.nid, x.y, x.m) || ''));
+    months.forEach(x => row.push(monthCount(p.nid, x.y, x.m) || null));
     aoa1.push(row);
   });
   const lastPatientRow = aoa1.length;                     // آخر صف مرضى (قبل صف الإجمالي)
@@ -1232,7 +1230,7 @@ function addSessionsAndSearchSheets(wb){
   const totRow1 = 4 + pts.length;
   stMap1.push(['C'+totRow1, 21]);
   months.forEach((x,j) => stMap1.push([ks3col(5+j)+totRow1, 22]));
-  const totalRow = [scell(''), scell(''), scell('الإجمالي'), scell('')];
+  const totalRow = [null, null, scell('الإجمالي'), null];
   months.forEach((x,i) => {
     const col = ks3col(5 + i);
     totalRow.push({ t:'n', f:'SUM('+col+'4:'+col+lastPatientRow+')' });
@@ -1252,61 +1250,59 @@ function addSessionsAndSearchSheets(wb){
   ws1['!autofilter'] = { ref: 'A3:' + ks3col(nCols) + lastPatientRow };
   XLSX.utils.book_append_sheet(wb, ws1, 'بيان الجلسات');
 
-  /* ---------- شيت ٢: كشف حساب بتصميم «نموذج ٣» ---------- */
-  const SH = "'بيان الجلسات'!";
+  /* ---------- شيت ٢: كشف حساب — بيانات المريض جاهزة كقيم (بدون معادلات) ---------- */
   const allM = matrixMonths();
-  const baseKey = allM.length ? (allM[0].y*12 + allM[0].m) : 0;
   let ksm = [];
   try{ ksm = ksMonths(); }catch(e){ ksm = []; }
   if(!ksm.length) ksm = allM.slice(0, 12);
   if(ksm.length > 60) ksm = ksm.slice(0, 60);
   const first = ksm[0], lastM = ksm[ksm.length-1];
+  /* المريض: اللي مختار في تاب كشف حساب، وإلا أول مريض في القائمة */
+  let kp = S.patients.find(x => String(x.nid) === String(ui.ksNid || '')) || null;
+  if(!kp) kp = pts[0];
+  const kpName = kp ? (kp.name || '') : '';
+  const kpNid  = kp ? String(kp.nid) : '';
+  const kpGov  = kp ? govOfPatient(kp).label : '';
+  let kpTotal = 0, kpWith = 0;
+  const kpList = ksm.map(mo => {
+    const n = kp ? (monthlyFromFile(kp.nid, mo.y, mo.m) || 0) : 0;
+    kpTotal += n; if(n > 0) kpWith++;
+    return { label: MONTHS[mo.m-1] + ' ' + mo.y, n: n };
+  });
   const LIST0 = 14;
   const LISTN = ksm.length;
   const LAST = LIST0 + LISTN - 1;
-  const helperRange = '$J$'+LIST0+':$J$'+LAST;
-  const cntRange = '$K$'+LIST0+':$K$'+LAST;
   const TOTAL_ROW = LAST + 1;
   const SIG_ROW = TOTAL_ROW + 3;
   const aoa2 = [];
-  aoa2.push([scell('كشف حساب جلسات الغسيل الكلوي'), '', '', '']);
-  aoa2.push([scell((S.settings.header2 || 'مستشفى النوبارية المركزي') + ' — تاريخ الطباعة: ' + ks3Date()), '', '', '']);
+  aoa2.push([scell('كشف حساب جلسات الغسيل الكلوي')]);
+  aoa2.push([scell((S.settings.header2 || 'مستشفى النوبارية المركزي') + ' — تاريخ الطباعة: ' + ks3Date())]);
   aoa2.push([]);
-  aoa2.push([scell('بيانات المريض'), '', '', '']);
-  aoa2.push([scell('الاسم'), { t:'s', f:'IF($B$6="","",IFERROR(INDEX('+SH+'$C:$C,MATCH(TEXT($B$6,"0"),'+SH+'$B:$B,0)),"مش موجود"))' }, '', '']);
-  aoa2.push([scell('الرقم القومي'), scell(''), '', '']);
-  aoa2.push([scell('الجهة'), { t:'s', f:'IF($B$6="","",IFERROR(INDEX('+SH+'$D:$D,MATCH(TEXT($B$6,"0"),'+SH+'$B:$B,0)),""))' }, '', '']);
-  aoa2.push([scell('من شهر'), { t:'n', v: xlSerial(first.y, first.m, 1), z:'mmm-yy' }, '', '']);
-  aoa2.push([scell('إلى شهر'), { t:'n', v: xlSerial(lastM.y, lastM.m, 1), z:'mmm-yy' }, '', '']);
-  aoa2.push([scell('عدد الشهور'), { t:'n', f:'IF($B$6="","",COUNTIF('+cntRange+',">0"))' }, '', '']);
-  aoa2.push([scell('إجمالي الجلسات'), { t:'n', f:'IF($B$6="","",SUM('+cntRange+'))' }, '', '']);
+  aoa2.push([scell('بيانات المريض')]);
+  aoa2.push([scell('الاسم'), scell(kpName)]);
+  aoa2.push([scell('الرقم القومي'), scell(kpNid)]);
+  aoa2.push([scell('الجهة'), scell(kpGov)]);
+  aoa2.push([scell('من شهر'), { t:'n', v: xlSerial(first.y, first.m, 1), z:'mmm-yy' }]);
+  aoa2.push([scell('إلى شهر'), { t:'n', v: xlSerial(lastM.y, lastM.m, 1), z:'mmm-yy' }]);
+  aoa2.push([scell('عدد الشهور'), { t:'n', v: kpWith }]);
+  aoa2.push([scell('إجمالي الجلسات'), { t:'n', v: kpTotal }]);
   aoa2.push([]);
-  aoa2.push([scell('الشهور'), scell('عدد الجلسات شهري'), '', '']);
-  for(let i=0; i<LISTN; i++){
-    const rn = LIST0 + i;
-    const k = 'ROW()-'+(LIST0-1);
-    const row = [
-      { t:'n', f:'IFERROR(INDEX('+helperRange+',SMALL(IF('+cntRange+'>0,ROW('+cntRange+')-ROW($J$'+LIST0+')+1),'+k+')),"")', F:'A'+rn },
-      { t:'n', f:'IF($A'+rn+'="","",INDEX('+cntRange+',MATCH($A'+rn+','+helperRange+',0)))' }
-    ];
-    while(row.length < 9) row.push('');
-    row.push({ t:'n', v: xlSerial(ksm[i].y, ksm[i].m, 1), z:'mmm-yy' });
-    const mcol = ks3col(5 + ((ksm[i].y*12 + ksm[i].m) - baseKey));
-    row.push({ t:'n', f:'IF($B$6="",0,IF(OR($J'+rn+'<$B$8,$J'+rn+'>$B$9),0,SUMIFS('+SH+'$'+mcol+':$'+mcol+','+SH+'$B:$B,TEXT($B$6,"0"))))' });
-    aoa2.push(row);
-  }
-  aoa2.push([scell('الإجمالي'), { t:'n', f:'IF($B$6="","",SUM('+cntRange+'))' }, '', '']);
+  aoa2.push([scell('الشهور'), scell('عدد الجلسات شهري')]);
+  kpList.forEach(x => aoa2.push([scell(x.label), x.n > 0 ? { t:'n', v:x.n } : scell('—')]));
+  aoa2.push([scell('الإجمالي'), { t:'n', v: kpTotal }]);
   aoa2.push([]);
   aoa2.push([]);
-  aoa2.push([scell('المختص'), scell('مدير الوحدة'), scell('يعتمد مدير المستشفى'), '']);
+  aoa2.push([scell('المختص'), scell('مدير الوحدة'), scell('يعتمد مدير المستشفى')]);
 
   const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
-  ws2['!cols'] = [{ wch:30 }, { wch:18 }, { wch:22 }, { wch:14 }, { wch:3 }, { wch:3 }, { wch:3 }, { wch:3 }, { wch:3 }, { wch:8, hidden:true }, { wch:8, hidden:true }];
+  ws2['!ref'] = 'A1:D' + SIG_ROW;
+  ws2['!cols'] = [{ wch:30 }, { wch:18 }, { wch:22 }, { wch:16 }];
   ws2['!rows'] = [{ hpt:26 }, { hpt:18 }];
   ws2['!rows'][SIG_ROW-1] = { hpt:30 };
   const merges2 = [
     { s:{r:0,c:0}, e:{r:0,c:3} }, { s:{r:1,c:0}, e:{r:1,c:3} }, { s:{r:3,c:0}, e:{r:3,c:3} },
-    { s:{r:4,c:1}, e:{r:4,c:3} }, { s:{r:6,c:1}, e:{r:6,c:3} },
+    { s:{r:4,c:1}, e:{r:4,c:3} }, { s:{r:5,c:1}, e:{r:5,c:3} }, { s:{r:6,c:1}, e:{r:6,c:3} },
+    { s:{r:7,c:1}, e:{r:7,c:3} }, { s:{r:8,c:1}, e:{r:8,c:3} },
     { s:{r:9,c:1}, e:{r:9,c:3} }, { s:{r:10,c:1}, e:{r:10,c:3} },
     { s:{r:12,c:1}, e:{r:12,c:3} }
   ];
@@ -1323,7 +1319,7 @@ function addSessionsAndSearchSheets(wb){
   ['A','B','C'].forEach(c => stMap.push([c+SIG_ROW,10]));
   window.__ksStyleMap = stMap;
   window.__mxStyleMap = stMap1;
-  window.__ksListRef = helperRange;
+  window.__ksListRef = null;
 
   XLSX.utils.book_append_sheet(wb, ws2, 'كشف حساب');
   return true;
@@ -1359,7 +1355,7 @@ function ksStylesPatch(stylesXml){
     '<border>'+sides('thin','FF12343F')+'<diagonal/></border>',
     '<border><left/><right/>'+ln('top','hair','FFDCE5E8')+ln('bottom','hair','FFDCE5E8')+'<diagonal/></border>'
   ];
-  const xf = (f, fill, b, h, fmt) => '<xf numFmtId="'+(fmt||0)+'" fontId="'+(nFonts+f)+'" fillId="'+(fill==null?0:nFills+fill)+'" borderId="'+(b==null?0:nBorders+b)+'" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="'+(h||'center')+'" vertical="center" wrapText="1"/></xf>';
+  const xf = (f, fill, b, h, fmt) => '<xf numFmtId="'+(fmt||0)+'" fontId="'+(nFonts+f)+'" fillId="'+(fill==null?0:nFills+fill)+'" borderId="'+(b==null?0:nBorders+b)+'" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyNumberFormat="1"><alignment horizontal="'+(h||'center')+'" vertical="center" wrapText="1"/></xf>';
   const xfs = [
     xf(0, null, null, 'center'),
     xf(1, null, null, 'center'),
@@ -1416,7 +1412,7 @@ function ksApplyStyles(sheetXml, styleMap, base){
 function xlsxSaveWithPickers(wb, fname, listRef){
   let bytes = null;
   try{ bytes = XLSX.write(wb, { type:'array', bookType:'xlsx', compression:false }); }
-  catch(e){ XLSX.writeFile(wb, fname); return; }
+  catch(e){ window.__xlErr = String((e && e.message) || e); alert('مشكلة في تصنيع الإكسل: ' + ((e && e.message) || e)); return; }
   try{
     const u8 = new Uint8Array(bytes);
     const map = zipEntries(u8);
@@ -1464,16 +1460,21 @@ function xlsxSaveWithPickers(wb, fname, listRef){
       });
       bytes = ks3zip(files);
     }
-  }catch(e){}
+  }catch(e){ window.__xlErr = String((e && e.message) || e); }
   saveBytes(bytes, fname, XLSX_MIME);
 }
 function exportTwoSheetsExcel(){
   if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
   if(!allSessionsRows().length){ alert('مفيش جلسات مسجّلة'); return; }
-  const wb = XLSX.utils.book_new();
-  wb.Workbook = { Views:[{ RTL:true }], CalcPr:{ fullCalcOnLoad:true } };
-  addSessionsAndSearchSheets(wb);
-  xlsxSaveWithPickers(wb, 'بيان الجلسات وكشف الحساب.xlsx', window.__ksListRef || null);
+  window.__xlErr = '';
+  try{
+    const wb = XLSX.utils.book_new();
+    wb.Workbook = { Views:[{ RTL:true }], CalcPr:{ fullCalcOnLoad:true } };
+    addSessionsAndSearchSheets(wb);
+    xlsxSaveWithPickers(wb, 'بيان الجلسات وكشف الحساب.xlsx', window.__ksListRef || null);
+  }catch(e){
+    alert('مشكلة في تصدير الإكسل: ' + ((e && e.message) || e));
+  }
 }
 function viewMore(){
   const items = [
@@ -1648,8 +1649,9 @@ function viewSettings(){
   '<div class="card"><h2 style="font-size:14px">النسخ والتصدير</h2>'+
     '<div class="btns">'+
       '<button class="btn teal wide" data-act="forceUpdate">تحديث التطبيق (جيب آخر نسخة)</button>'+
-      '<button class="btn wide" data-act="exportExcel">تصدير إكسل (شيتات + معادلات)</button>'+
-      '<button class="btn ghost wide" data-act="backup">نسخة احتياطية (ملف JSON)</button>'+
+      '<button class="btn wide" data-act="exportExcel">إكسل بكل حاجة (كل الشيتات)</button>'+
+      '<button class="btn ghost wide" data-act="exportAllText">ملف تكست بكل البيانات (TXT)</button>'+
+      '<button class="btn ghost wide" data-act="backup">نسخة احتياطية (json)</button>'+
       '<label class="btn ghost wide filelabel">استرجاع نسخة احتياطية<input type="file" class="fileinput" data-mode="json" accept=".json,application/json"></label>'+
       '<label class="btn ghost wide filelabel">استيراد ملف الإكسل الأصلي<input type="file" class="fileinput" data-mode="xlsx" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"></label>'+
       '<button class="btn red wide" data-act="wipe">مسح كل البيانات</button>'+
@@ -1713,6 +1715,7 @@ document.addEventListener('click', e => {
   else if(a==='listPdf'){ exportListPdf(); }
   else if(a==='listExcel'){ exportListExcel(); }
   else if(a==='clearDates'){ ui.pFrom = ''; ui.pTo = ''; render(); }
+  else if(a==='exportAllText'){ exportAllText(); }
   else if(a==='backup'){ backup(); }
   else if(a==='restore'){ pickFile('restore'); }
   else if(a==='importXlsx'){ pickFile('xlsx'); }
@@ -1885,22 +1888,7 @@ async function exportMonthlyPdf(mode){
   }catch(e){}
   const fname = (uptoTotal ? 'كشف حساب تجهيز - ' : 'بيان جلسات الغسيل - ') + MONTHS[ui.mM-1] + ' ' + ui.mY + '.pdf';
   const blob = pdf.output('blob');
-  try{
-    const file = new File([blob], fname, { type:'application/pdf' });
-    if(navigator.canShare && navigator.canShare({ files:[file] })){
-      await navigator.share({ files:[file], title: fname });
-      showToast('الـPDF جاهز — اختار «حفظ في الملفات»');
-      return;
-    }
-  }catch(e){
-    if(e && e.name === 'AbortError') return;
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = fname;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  showToast('الـPDF نزل على الجهاز');
+  await saveBytes(blob, fname, 'application/pdf');
 }
 
 /* ---------- excel export ---------- */
@@ -1970,22 +1958,7 @@ async function exportListPdf(){
   el.innerHTML = '';
   const fname = listFileBase() + '.pdf';
   const blob = pdf.output('blob');
-  try{
-    const file = new File([blob], fname, { type:'application/pdf' });
-    if(navigator.canShare && navigator.canShare({ files:[file] })){
-      await navigator.share({ files:[file], title: fname });
-      showToast('الـPDF جاهز — اختار «حفظ في الملفات»');
-      return;
-    }
-  }catch(e){
-    if(e && e.name === 'AbortError') return;
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = fname;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  showToast('الـPDF نزل على الجهاز');
+  await saveBytes(blob, fname, 'application/pdf');
 }
 function exportListExcel(){
   if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
@@ -2003,7 +1976,7 @@ function exportListExcel(){
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views:[{ RTL:true }] };
   XLSX.utils.book_append_sheet(wb, ws, 'قائمة المرضى');
-  XLSX.writeFile(wb, listFileBase() + '.xlsx');
+  xlsxSaveWithPickers(wb, listFileBase() + '.xlsx');
 }
 
 function exportExcel(){
@@ -2090,25 +2063,69 @@ function exportExcel(){
   xlsxSaveWithPickers(wb, 'نظام الغسيل الكلوي.xlsx', __ksRef);
 }
 
+/* ---------- نسخة نصية بكل البيانات (TXT) ---------- */
+function buildAllText(){
+  const L = [];
+  const h2 = S.settings.header2 || 'مستشفى النوبارية المركزي';
+  const d = new Date(), p2 = n => ('0'+n).slice(-2);
+  L.push(h2 + ' — وحدة الغسيل الكلوي');
+  L.push('ملف نصي بكل بيانات النظام');
+  L.push('تاريخ الطباعة: ' + p2(d.getDate()) + '/' + p2(d.getMonth()+1) + '/' + d.getFullYear() + ' — ' + p2(d.getHours()) + ':' + p2(d.getMinutes()));
+  L.push('المرضى: ' + S.patients.length + ' · الأرشيف: ' + S.archive.length + ' · التجديد: ' + S.renew.length + ' · كشف الجهات: ' + S.gov.length);
+  L.push('');
+  L.push('==================== المرضى الحاليين ====================');
+  L.push('م | الاسم | الرقم القومي | الجهة | بداية القرار | انتهاء القرار | رقم القرار | الحالة');
+  sortByGov(S.patients.slice()).forEach((p,i) => {
+    const st = statusOf(p);
+    L.push([i+1, p.name, p.nid, govOfPatient(p).label, fmt(p.start), fmt(p.end), p.dec || '—', st.label].join(' | '));
+  });
+  L.push('');
+  L.push('==================== جلسات كل مريض ====================');
+  sortByGov(S.patients.slice()).forEach(p => {
+    const ms = sessionMonths(p.nid).slice().sort((a,b)=>(a.y*12+a.m)-(b.y*12+b.m));
+    if(!ms.length) return;
+    let tot = 0;
+    const lines = [];
+    ms.forEach(x => {
+      const days = sessionsOf(p.nid, x.y, x.m).slice().sort((a,b)=>a-b);
+      const n = days.length || x.c; tot += n;
+      lines.push(MONTHS[x.m-1] + ' ' + x.y + ': ' + n + ' جلسة' + (days.length ? ' — يوم (' + days.join('، ') + ')' : ''));
+    });
+    L.push('');
+    L.push('— ' + p.name + ' — ' + p.nid + ' — الإجمالي ' + tot + ' جلسة');
+    lines.forEach(t => L.push('    ' + t));
+  });
+  L.push('');
+  L.push('==================== الأرشيف ====================');
+  L.push('م | الاسم | الرقم القومي | الحالة | بداية | انتهاء | رقم القرار | تاريخ الوفاة | السبب | ملاحظات');
+  (S.archive || []).forEach((a,i) => {
+    L.push([i+1, a.name, a.nid, a.st || '', fmt(a.start), fmt(a.end), a.dec || '—', fmt(a.death), a.reason || 'غير محدد', a.notes || ''].join(' | '));
+  });
+  L.push('');
+  L.push('==================== التجديد ====================');
+  L.push('م | الاسم | الرقم القومي | الحالة | بداية | انتهاء | رقم القرار');
+  (S.renew || []).forEach((r,i) => {
+    L.push([i+1, r.name, r.nid, r.st || '', fmt(r.start), fmt(r.end), r.dec || '—'].join(' | '));
+  });
+  L.push('');
+  L.push('==================== كشف الجهات ====================');
+  L.push('م | الاسم | الرقم القومي | الجهة');
+  (S.gov || []).forEach((g,i) => { L.push([i+1, g.name, g.nid, g.g || ''].join(' | ')); });
+  L.push('');
+  L.push('— نهاية الملف —');
+  return '\uFEFF' + L.join('\r\n');
+}
+function exportAllText(){
+  try{
+    const txt = buildAllText();
+    saveBytes(new TextEncoder().encode(txt), 'الغسيل الكلوي - كل البيانات.txt', 'text/plain');
+  }catch(e){ alert('مشكلة في تصنيع ملف التكست: ' + ((e && e.message) || e)); }
+}
 /* ---------- backup / restore / import ---------- */
 async function backup(){
   const data = JSON.stringify(S, null, 1);
   const fname = 'الغسيل الكلوي - نسخة احتياطية.json';
-  const blob = new Blob([data], { type:'application/json' });
-  try{
-    const file = new File([blob], fname, { type:'application/json' });
-    if(navigator.canShare && navigator.canShare({ files:[file] })){
-      await navigator.share({ files:[file], title: fname });
-      showToast('النسخة جاهزة — اختار «حفظ في الملفات»');
-      return;
-    }
-  }catch(e){ if(e && e.name === 'AbortError') return; }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = fname;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  showToast('النسخة نزلت على الجهاز');
+  await saveBytes(new TextEncoder().encode(data), fname, 'application/json');
 }
 function pickFile(mode){
   const el = document.querySelector('.fileinput[data-mode="'+(mode||'')+'"]') || document.querySelector('.fileinput');
@@ -2597,7 +2614,7 @@ function exportMonthFileExcel(){
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views:[{ RTL:true }] };
   XLSX.utils.book_append_sheet(wb, ws, 'بيان ' + MONTHS[m-1]);
-  XLSX.writeFile(wb, monthFileFname('xlsx'));
+  xlsxSaveWithPickers(wb, monthFileFname('xlsx'));
 }
 async function exportMonthFilePdf(){
   const y = ui.mY, m = ui.mM, list = fileMonthList(y, m);
@@ -2654,22 +2671,7 @@ async function exportMonthFilePdf(){
   el.innerHTML = '';
   const fname = monthFileFname('pdf');
   const blob = pdf.output('blob');
-  try{
-    const file = new File([blob], fname, { type:'application/pdf' });
-    if(navigator.canShare && navigator.canShare({ files:[file] })){
-      await navigator.share({ files:[file], title: fname });
-      showToast('الـPDF جاهز — اختار «حفظ في الملفات»');
-      return;
-    }
-  }catch(e){
-    if(e && e.name === 'AbortError') return;
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = fname;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  showToast('الـPDF نزل على الجهاز');
+  await saveBytes(blob, fname, 'application/pdf');
 }
 
 function normNid(v){ return String(v==null ? '' : v).replace(/\D/g,''); }
