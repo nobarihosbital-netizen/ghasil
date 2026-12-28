@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 15;
+const APP_VERSION = 19;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -560,13 +560,14 @@ function buildPrint(mode){
   const th = '<tr><th>م</th><th>الرقم القومي</th><th>الاسم</th><th>الشهر</th><th>السنة</th>'+
     Array.from({length:15},(_,i)=>'<th>'+(i+1)+'</th>').join('')+
     '<th>الإجمالي</th>'+(uptoTotal ? '' : '<th>ملاحظات</th><th>البيان التلقائي</th>')+'</tr>';
-  const body = list.map((p,i) => {
+  const rowArr = list.map((p,i) => {
     const days = sessionsOf(p.nid, y, m);
     return '<tr><td>'+(i+1)+'</td><td>'+esc(p.nid)+'</td><td style="text-align:right">'+esc(p.name)+'</td>'+
       '<td>'+MONTHS[m-1]+'</td><td>'+y+'</td>'+
       Array.from({length:15},(_,k)=>'<td>'+(days[k]||'')+'</td>').join('')+
       '<td><b>'+days.length+'</b></td>'+(uptoTotal ? '' : '<td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</td>')+'</tr>';
-  }).join('');
+  });
+  const body = rowArr.join('');
   const total = list.reduce((a,p)=>a+sessionsOf(p.nid,y,m).length,0);
   const foot = '<tr><td colspan="5"><b>الإجمالي الكلي</b></td>'+Array.from({length:15},()=>'<td></td>').join('')+
     '<td><b>'+total+'</b></td>'+(uptoTotal ? '' : '<td colspan="2"></td>')+'</tr>';
@@ -574,6 +575,7 @@ function buildPrint(mode){
       '<div class="pf-item"><div class="pf-lbl">المختص</div><div class="pf-line"></div></div>'+
       '<div class="pf-item"><div class="pf-lbl">يعتمد مدير مستشفى</div><div class="pf-line"></div></div>'+
     '</div>';
+  window.__printParts = { head:head, th:th, rows:rowArr, foot:foot, signs:signs };
   $('#printArea').innerHTML = head+'<table class="tbl"><thead>'+th+'</thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table>'+signs;
 }
 function printMonthly(mode){ buildPrint(mode); window.print(); }
@@ -583,60 +585,47 @@ async function exportMonthlyPdf(mode){
   if(typeof html2canvas === 'undefined' || !window.jspdf){ printMonthly(mode); return; }
   showToast('بجهّز الـPDF…');
   buildPrint(mode);
+  const parts = window.__printParts || {};
   const el = document.getElementById('printArea');
   const prev = el.getAttribute('style') || '';
   document.body.classList.add('preview-print');
   el.setAttribute('style', prev + ';position:fixed;left:-10000px;top:0;display:block;width:1400px;background:#fff;padding:10px');
-  await new Promise(r => setTimeout(r, 120));
-  const h2c = o => html2canvas(o, { scale:1.8, backgroundColor:'#ffffff', logging:false, windowWidth:1400 });
-  let canvas = null, headCv = null, footCv = null, elH = 1;
-  try{
-    const headEl = el.querySelector('.pheadwrap');
-    const footEl = el.querySelector('.pfoot');
-    if(headEl) headCv = await h2c(headEl);
-    if(footEl){ footCv = await h2c(footEl); footEl.style.display = 'none'; }
-    elH = el.offsetHeight || 1;
-    canvas = await h2c(el);
-  }catch(e){
-    const fEl = el.querySelector('.pfoot'); if(fEl) fEl.style.display = '';
-    el.setAttribute('style', prev);
-    document.body.classList.remove('preview-print');
-    printMonthly(mode);
-    return;
-  }
-  const rowBounds = Array.from(el.querySelectorAll('tr')).map(r => Math.round((r.offsetTop + r.offsetHeight) * (canvas.height / elH)));
-  el.setAttribute('style', prev);
-  document.body.classList.remove('preview-print');
+  const h2c = o => html2canvas(o, { scale:1.7, backgroundColor:'#ffffff', logging:false, windowWidth:1400 });
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const ROWS_PER_PAGE = 25;
+  const rows = parts.rows || [];
+  const chunks = [];
+  for(let i=0; i<rows.length; i+=ROWS_PER_PAGE) chunks.push(rows.slice(i, i+ROWS_PER_PAGE));
+  if(!chunks.length) chunks.push([]);
 
   const { jsPDF } = window.jspdf;
   const pdf = new jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
   const pw = 297, ph = 210, m = 6;
   const imgW = pw - m*2;
-  const footHmm = footCv ? Math.min(18, footCv.height * imgW / footCv.width) : 0;
-  const headHmm = headCv ? Math.min(28, headCv.height * imgW / headCv.width) : 0;
-  const pxRatio = canvas.width / imgW;          // pixels per mm
-  let y = 0, page = 1;
-  while(y < canvas.height){
-    const isFirst = (page === 1);
-    const topMm = isFirst ? 0 : (headHmm + 2);
-    const availMm = ph - m*2 - footHmm - 2 - topMm;
-    let end = Math.min(y + Math.floor(availMm * pxRatio), canvas.height);
-    if(end < canvas.height){
-      const cand = rowBounds.filter(b => b > y + 40 && b <= end);
-      if(cand.length) end = cand[cand.length - 1];
+  try{
+    for(let pi=0; pi<chunks.length; pi++){
+      const isLast = (pi === chunks.length - 1);
+      el.innerHTML = (parts.head || '') +
+        '<table class="tbl"><thead>'+(parts.th || '')+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
+        (isLast ? '<tfoot>'+(parts.foot || '')+'</tfoot>' : '')+'</table>' + (parts.signs || '');
+      await sleep(40);
+      const cv = await h2c(el);
+      let imgH = cv.height * imgW / cv.width;
+      const maxH = ph - m*2;
+      if(imgH > maxH) imgH = maxH;
+      if(pi) pdf.addPage();
+      pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', m, m, imgW, imgH);
     }
-    const h = end - y;
-    if(h <= 0) break;
-    const tmp = document.createElement('canvas');
-    tmp.width = canvas.width; tmp.height = h;
-    tmp.getContext('2d').drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
-    if(!isFirst) pdf.addPage();
-    pdf.addImage(tmp.toDataURL('image/jpeg', 0.92), 'JPEG', m, m + topMm, imgW, h * imgW / canvas.width);
-    if(!isFirst && headCv) pdf.addImage(headCv.toDataURL('image/jpeg', 0.92), 'JPEG', m, m, imgW, headHmm);
-    if(footCv) pdf.addImage(footCv.toDataURL('image/jpeg', 0.92), 'JPEG', m, ph - m - footHmm, imgW, footHmm);
-    page++;
-    y = end;
+  }catch(e){
+    el.setAttribute('style', prev);
+    document.body.classList.remove('preview-print');
+    printMonthly(mode);
+    return;
   }
+  el.setAttribute('style', prev);
+  document.body.classList.remove('preview-print');
+  buildPrint(mode);
+
   // طبقة بيانات مخفية (نص أبيض صغير): تسمح برفع نفس الـPDF تاني والتطبيق يقرا الأيام ويكتب البيان لوحده
   try{
     const y0 = ui.mY, m0 = ui.mM;
@@ -669,218 +658,6 @@ async function exportMonthlyPdf(mode){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   showToast('الـPDF نزل على الجهاز');
-}
-
-/* ---------- رفع بيان PDF واستخراج الأيام تلقائي ---------- */
-let pendingStmt = null;
-function pickStatementPdf(){
-  const el = document.createElement('input');
-  el.type = 'file'; el.accept = 'application/pdf,.pdf';
-  el.onchange = async () => {
-    const f = el.files && el.files[0];
-    if(!f) return;
-    showToast('بقرا البيان…');
-    try{
-      const parsed = await readStatementPdf(f);
-      showStatementPreview(parsed, f.name);
-    }catch(e){
-      openModal('<h3>مش قادر أقرا الملف</h3><div class="sub">'+esc(e.message||'خطأ')+'</div>'+
-        '<div class="card">لو الملف صورة (سكان) مش هينفع يتقرا. ارفع PDF فيه نص، أو اكتب الأيام بإيدك.</div>'+
-        '<div class="btns"><button class="btn" data-act="closeModal">تمام</button></div>');
-    }
-  };
-  el.click();
-}
-async function readStatementPdf(file){
-  if(typeof pdfjsLib === 'undefined') throw new Error('مكتبة قراءة الـPDF مش محمّلة');
-  pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js?v=' + APP_VERSION;
-  const buf = await file.arrayBuffer();
-  let pdf;
-  try{ pdf = await pdfjsLib.getDocument({ data:new Uint8Array(buf) }).promise; }
-  catch(e1){ try{ pdfjsLib.GlobalWorkerOptions.workerSrc=''; }catch(e2){} pdf = await pdfjsLib.getDocument({ data:new Uint8Array(buf) }).promise; }
-  const rows = [];
-  let allText = '';
-  const pages = Math.min(pdf.numPages, 12);
-  for(let i=1;i<=pages;i++){
-    const page = await pdf.getPage(i);
-    const tc = await page.getTextContent();
-    const lines = [];
-    tc.items.forEach(it => {
-      const str = (it.str||'').trim();
-      if(!str) return;
-      const yy = Math.round(it.transform[5]), xx = it.transform[4];
-      allText += ' ' + str;
-      let ln = lines.find(l => Math.abs(l.y - yy) <= 5);
-      if(!ln){ ln = { y:yy, items:[] }; lines.push(ln); }
-      ln.items.push({ s:str, x:xx });
-    });
-    lines.forEach(l => { l.items.sort((a,b)=>a.x-b.x); rows.push(l); });
-  }
-  let m = null, yr = null;
-  MONTHS.forEach((mn,i) => { if(m === null && allText.indexOf(mn) >= 0) m = i+1; });
-  const ym = allText.match(/\b(20\d\d)\b/); if(ym) yr = +ym[1];
-
-  // (1) الطبقة المخفية اللي التطبيق نفسه بيكتبها
-  const hidden = {};
-  rows.forEach(r => {
-    const cells = r.items.flatMap(i => i.s.split(/\s+/).filter(Boolean));
-    const idIdx = cells.findIndex(c => /^\d{14}$/.test(c));
-    if(idIdx < 0) return;
-    const listTok = cells.slice(idIdx+1).find(c => /^\d{1,2}(,\d{1,2})*$/.test(c));
-    if(!listTok) return;
-    const days = listTok.split(',').map(Number).filter(d => d>=1 && d<=31).slice(0,15).sort((a,b)=>a-b);
-    if(days.length) hidden[cells[idIdx]] = days;
-  });
-  if(Object.keys(hidden).length) return { map:hidden, how:'hidden', month:m, year:yr };
-
-  // (2) قراءة بالأعمدة من صف العناوين 1–15
-  let header = null;
-  rows.forEach(r => {
-    const nums = r.items.filter(i => /^\d{1,2}$/.test(i.s) && +i.s >= 1 && +i.s <= 15).map(i => ({ v:+i.s, x:i.x }));
-    if(nums.length < 8) return;
-    const byVal = {};
-    nums.forEach(n => { if(byVal[n.v] === undefined) byVal[n.v] = n.x; });
-    let best = [];
-    for(let st=1; st<=15; st++){
-      const run = []; let v = st;
-      while(byVal[v] !== undefined && run.length < 15){ run.push(v); v++; }
-      if(run.length > best.length) best = run;
-    }
-    if(best.length >= 8 && (!header || best.length > header.seq.length)) header = { seq:best, byVal:byVal, row:r };
-  });
-  if(!header) throw new Error('مالقيتش صف الأعمدة (1–15) في الملف');
-  const centers = {}; header.seq.forEach(v => { centers[v] = header.byVal[v]; });
-  const xs = header.seq.map(v => header.byVal[v]);
-  const gap = xs.length > 1 ? Math.abs((xs[xs.length-1] - xs[0]) / (xs.length - 1)) : 20;
-  const map = {};
-  rows.forEach(r => {
-    if(r === header.row) return;
-    const idIt = r.items.find(i => /^\d{14}$/.test(i.s));
-    if(!idIt) return;
-    const cells = [];
-    r.items.forEach(it => {
-      if(it === idIt || !/^\d{1,2}$/.test(it.s)) return;
-      const v = +it.s;
-      if(v < 1 || v > 31) return;
-      let best = null, bd = 1e9;
-      Object.keys(centers).forEach(k => { const d = Math.abs(centers[k] - it.x); if(d < bd){ bd = d; best = k; } });
-      if(best === null || bd > gap * 0.6) return;
-      if(cells[+best - 1] === undefined) cells[+best - 1] = v;
-    });
-    const out = cells.filter(d => d !== undefined);
-    if(out.length) map[idIt.s] = out.slice(0,15).sort((a,b)=>a-b);
-  });
-  return { map:map, how:'columns', month:m, year:yr };
-}
-function pickStatementXlsx(){
-  const el = document.createElement('input');
-  el.type = 'file'; el.accept = '.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  el.onchange = () => {
-    const f = el.files && el.files[0];
-    if(!f) return;
-    const rd = new FileReader();
-    rd.onload = () => {
-      try{
-        const parsed = parseStatementWorkbook(new Uint8Array(rd.result));
-        showStatementPreview(parsed, f.name);
-      }catch(e){
-        openModal('<h3>مش قادر أقرا الملف</h3><div class="sub">'+esc(e.message||'خطأ')+'</div>'+
-          '<div class="card">لازم الشيت يكون فيه عمود «الرقم القومي» وأعمدة الأيام 1–15 (زي شيت «التقرير الشهري» اللي التطبيق بيصدّره).</div>'+
-          '<div class="btns"><button class="btn" data-act="closeModal">تمام</button></div>');
-      }
-    };
-    rd.readAsArrayBuffer(f);
-  };
-  el.click();
-}
-function parseStatementWorkbook(buf){
-  if(typeof XLSX === 'undefined') throw new Error('مكتبة الإكسل مش محمّلة');
-  const wb = XLSX.read(buf, { type:'array' });
-  const norm = v => normDigits(String(v == null ? '' : v)).trim();
-  for(const name of wb.SheetNames){
-    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header:1, raw:true, defval:'' });
-    let hdr = null;
-    for(let i=0;i<rows.length;i++){
-      const cells = (rows[i] || []).map(norm);
-      const nidCol = cells.findIndex(c => c.indexOf('القومي') >= 0);
-      if(nidCol < 0) continue;
-      const dayCols = {};
-      cells.forEach((c, ci) => {
-        const v = parseInt(c, 10);
-        if(String(v) === c && v >= 1 && v <= 15 && dayCols[v] === undefined) dayCols[v] = ci;
-      });
-      if(Object.keys(dayCols).length >= 5){
-        hdr = { row:i, nidCol:nidCol, dayCols:dayCols,
-          monthCol: cells.findIndex(c => c.indexOf('الشهر') >= 0),
-          yearCol: cells.findIndex(c => c.indexOf('السنة') >= 0) };
-        break;
-      }
-    }
-    if(!hdr) continue;
-    const map = {};
-    let mm = null, yy = null;
-    for(let i=hdr.row+1;i<rows.length;i++){
-      const cells = (rows[i] || []).map(norm);
-      const nid = (cells[hdr.nidCol] || '').replace(/\D/g, '');
-      if(nid.length !== 14) continue;
-      const days = [];
-      Object.keys(hdr.dayCols).forEach(k => {
-        const raw = cells[hdr.dayCols[k]];
-        if(raw === '' || raw === undefined) return;
-        if(/[,\s]/.test(raw)){ parseDaysInput(raw, 2000, 12).forEach(d => days.push(d)); return; }
-        const v = parseInt(raw, 10);
-        if(!isNaN(v) && v >= 1 && v <= 31) days.push(v);
-      });
-      const uniq = days.filter((d,i) => days.indexOf(d) === i).slice(0,15).sort((a,b)=>a-b);
-      if(!uniq.length) continue;
-      map[nid] = uniq;
-      if(mm === null && hdr.monthCol >= 0){
-        const mn = MONTHS.findIndex(x => (cells[hdr.monthCol] || '').indexOf(x) >= 0);
-        if(mn >= 0) mm = mn + 1;
-      }
-      if(yy === null && hdr.yearCol >= 0){
-        const v = parseInt(cells[hdr.yearCol], 10);
-        if(v > 2000 && v < 2100) yy = v;
-      }
-    }
-    if(Object.keys(map).length) return { map:map, month:mm, year:yy, how:'excel' };
-  }
-  throw new Error('مالقيتش جدول فيه الرقم القومي وأعمدة الأيام');
-}
-function showStatementPreview(parsed, fname){
-  const y = parsed.year || ui.mY;
-  const m = parsed.month || ui.mM;
-  const ids = Object.keys(parsed.map);
-  if(!ids.length) throw new Error('مالقيتش أرقام قومية وأيام في الملف');
-  const found = [], missing = [];
-  ids.forEach(nid => {
-    const p = S.patients.find(x => x.nid === nid) || (S.archive||[]).find(x => x.nid === nid);
-    (p ? found : missing).push({ nid:nid, name:p ? p.name : nid, days:parsed.map[nid] });
-  });
-  pendingStmt = { map:parsed.map, y:y, m:m, ids:found.map(f => f.nid) };
-  const rowsHtml = found.slice(0, 60).map(f =>
-      '<tr><td style="font-size:11px">'+esc(f.name)+'</td><td style="font-size:11px">'+esc(f.nid)+'</td>'+
-      '<td><b>'+f.days.length+'</b></td><td style="font-size:10.5px">'+esc(f.days.join('، '))+'</td></tr>').join('');
-  openModal(
-    '<h3>معاينة البيان المرفوع</h3>'+
-    '<div class="sub">'+esc(fname)+' · '+MONTHS[m-1]+' '+y+' · قراءة '+(parsed.how==='hidden'?'من بيانات الملف':'من الأعمدة')+'</div>'+
-    '<div class="card" style="font-size:12.5px">هيتحدّث <b>'+found.length+'</b> مريض. '+
-      (missing.length ? '<span style="color:#8A1F1F">'+missing.length+' رقم قومي مش موجود في المرضى ومش هيتسجل.</span>' : 'كل الأرقام موجودة في المرضى.')+'</div>'+
-    (found.length ? '<div class="card" style="padding:6px;max-height:46vh;overflow:auto"><table class="tbl" style="font-size:11px"><thead><tr><th>الاسم</th><th>الرقم القومي</th><th>الإجمالي</th><th>الأيام</th></tr></thead><tbody>'+rowsHtml+'</tbody></table></div>' : '')+
-    '<div class="btns" style="margin-top:10px">'+
-      (found.length ? '<button class="btn teal" data-act="saveStmtImport">حفظ وتحديث البيان</button>' : '')+
-      '<button class="btn ghost" data-act="closeModal">إلغاء</button>'+
-    '</div>'
-  );
-}
-function saveStmtImport(){
-  if(!pendingStmt) return;
-  const { map, y, m, ids } = pendingStmt;
-  ids.forEach(nid => { S.sessions[sessKey(nid, y, m)] = map[nid].slice(0,15).sort((a,b)=>a-b); });
-  ui.mY = y; ui.mM = m;
-  pendingStmt = null;
-  save(); closeModal(); render();
-  showToast('اتحدّث '+ids.length+' مريض والبيان اتكتب تلقائي');
 }
 
 /* ---------- excel export ---------- */
