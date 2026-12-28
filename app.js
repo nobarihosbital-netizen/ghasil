@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 46;
+const APP_VERSION = 47;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -2049,23 +2049,40 @@ function importCurrentList(buf){
   const ids = new Set();
   for(let i=hdr+1; i<rows.length; i++){
     const v = normNid((rows[i]||[])[col]);
-    if(v.length >= 10) ids.add(v);
+    if(v.length === 14) ids.add(v);
   }
   if(!ids.size) throw new Error('مفيش أرقام قومية في الملف');
-  let matched = 0;
+  // بيانات الملف كاملة عشان أي مريض ناقص في التطبيق يتضاف
+  const fileRows = [];
+  for(let i=hdr+1; i<rows.length; i++){
+    const r = rows[i] || [];
+    const k = normNid(r[col]);
+    if(k.length !== 14) continue;
+    fileRows.push({ nid: code(r[col]), name: txt(r[col+1]), st: txt(r[col+2]),
+      start: parseAnyDate(r[col+3]), end: parseAnyDate(r[col+4]), dec: code(r[col+5]) });
+  }
+  const byNid = new Map();
+  S.patients.forEach(p => { const k = normNid(p.nid); if(k) byNid.set(k, p); });
+  let added = 0, matched = 0;
   const seen = new Set();
-  S.patients.forEach(p => {
-    const k = normNid(p.nid);
-    const on = ids.has(k);
-    p.cur = on;
-    if(on){ matched++; seen.add(k); }
+  fileRows.forEach(fr => {
+    const k = normNid(fr.nid);
+    if(seen.has(k)) return;
+    seen.add(k);
+    const ex = byNid.get(k);
+    if(ex){ ex.cur = true; matched++; }
+    else {
+      const np = { nid: fr.nid, name: fr.name, st: fr.st, start: fr.start, end: fr.end, dec: fr.dec,
+        prevEnd:'', prevDec:'', sysCode:'', user:'', pwd:'', mobile:'', mPer:'', exitDate:'', exitReason:'', cur:true };
+      S.patients.push(np); byNid.set(k, np); added++; matched++;
+    }
   });
+  S.patients.forEach(p => { if(!seen.has(normNid(p.nid))) p.cur = false; });
+  S.patients.forEach((p,i) => { p.id = i+1; });
   S.settings.curAt = todayISO();
-  S.settings.curTotal = ids.size;
+  S.settings.curTotal = matched;
   save(); render(); closeModal();
-  const missing = ids.size - seen.size;
-  alert('تم: ' + matched + ' مريض حالي اتحددوا من أصل ' + ids.size + ' رقم في الملف.' +
-    (missing > 0 ? '\n' + missing + ' رقم في الملف مش موجودين في تاب المرضى.' : ''));
+  alert('تم: ' + matched + ' مريض حالي في التاب' + (added ? ' — منهم ' + added + ' مريض جداد اتضافوا من الملف' : '') + '.');
 }
 
 function importWorkbook(buf){
@@ -2075,24 +2092,31 @@ function importWorkbook(buf){
   const has = key => names.indexOf(key) >= 0;
 
   let patients = [], archive = [], renew = [], gov = [];
+  let curIds = null;
 
   if(has('المرضىالحاليين')){
     const rows = sheetRows(pick('المرضىالحاليين'));
+    curIds = new Set();
     for(let i=4;i<rows.length;i++){
       const r = rows[i] || [];
       if(!txt(r[2]) && !code(r[1])) continue;
+      const kk = normNid(code(r[1]));
+      if(kk.length === 14) curIds.add(kk);
       patients.push({ nid:code(r[1]), name:txt(r[2]), start:parseAnyDate(r[5]), end:parseAnyDate(r[6]),
         user:txt(r[7]), pwd:txt(r[8]), mobile:phone(r[9]),
-        exitDate:parseAnyDate(r[10]), exitReason:txt(r[11]), dec:code(r[12]) });
+        exitDate:parseAnyDate(r[10]), exitReason:txt(r[11]), dec:code(r[12]), cur:true });
     }
   } else if(has('اساسي')){
     const rows = sheetRows(pick('اساسي'));
+    curIds = new Set();
     for(let i=5;i<Math.min(rows.length, 400);i++){
       const r = rows[i] || [];
       if(!txt(r[2]) && !code(r[1])) continue;
+      const kk = normNid(code(r[1]));
+      if(kk.length === 14) curIds.add(kk);
       patients.push({ nid:code(r[1]), name:txt(r[2]), st:txt(r[3]), start:parseAnyDate(r[4]), end:parseAnyDate(r[5]),
         dec:code(r[6]), prevEnd:parseAnyDate(r[11]), prevDec:code(r[12]), sysCode:code(r[13]),
-        user:txt(r[14]), pwd:txt(r[15]), mobile:phone(r[16]), mPer:phone(r[17]), exitDate:'', exitReason:'' });
+        user:txt(r[14]), pwd:txt(r[15]), mobile:phone(r[16]), mPer:phone(r[17]), exitDate:'', exitReason:'', cur:true });
     }
     const REASONS = ['وفاه','وفاة','انقطاع','منقطع','زرع','حولت نفقه دوله'];
     if(has('وفياتالكلي')){
@@ -2130,12 +2154,40 @@ function importWorkbook(buf){
   }
 
   if(!patients.length) throw new Error('مفيش مرضى في الملف');
-  if(!confirm('هيتم استبدال البيانات الحالية بـ '+patients.length+' مريض + '+archive.length+' أرشيف. تكمل؟')) return;
-  S = blankState();
-  patients.forEach((p,i) => { p.id = i+1; });
-  S.patients = patients; S.archive = archive; S.renew = renew; S.gov = gov;
+  if(!confirm('هيتم تحديث/إضافة '+patients.length+' مريض من الملف. اللي موجود مش هيتشال، والجلسات هتفضل زي ما هي. تكمل؟')) return;
+  const r1 = mergeByNid(S.patients, patients);
+  const r2 = mergeByNid(S.archive, archive);
+  const r3 = mergeByNid(S.renew, renew);
+  mergeByNid(S.gov, gov);
+  if(curIds && curIds.size){
+    S.patients.forEach(p => { p.cur = curIds.has(normNid(p.nid)); });
+    S.settings.curAt = todayISO();
+    S.settings.curTotal = curIds.size;
+  }
+  S.patients.forEach((p,i) => { p.id = i+1; });
   save(); go('patients'); closeModal();
-  alert('تم الاستيراد: '+patients.length+' مريض · '+archive.length+' أرشيف · '+renew.length+' تجديد · '+gov.length+' جهة');
+  alert('تم: ' + r1.added + ' مريض جديد · ' + r1.updated + ' اتحدّثوا · ' +
+    r2.added + ' أرشيف جديد · ' + r3.added + ' تجديد جديد.\nالجلسات والبيانات التانية زي ما هي.');
+}
+function applyNonEmpty(t, s2){
+  Object.keys(s2).forEach(k => {
+    const v = s2[k];
+    if(v === '' || v == null) return;
+    t[k] = v;
+  });
+  return t;
+}
+function mergeByNid(target, incoming){
+  const by = new Map();
+  target.forEach(p => { const k = normNid(p.nid); if(k) by.set(k, p); });
+  let added = 0, updated = 0;
+  incoming.forEach(np => {
+    const k = normNid(np.nid);
+    const ex = k ? by.get(k) : null;
+    if(ex){ applyNonEmpty(ex, np); updated++; }
+    else { const cp = Object.assign({}, np); target.push(cp); if(k) by.set(k, cp); added++; }
+  });
+  return { added: added, updated: updated };
 }
 
 /* ---------- welcome ---------- */
