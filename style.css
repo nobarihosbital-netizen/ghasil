@@ -144,3 +144,8 @@ table.tbl.tall.big20{border:2.5px solid #12343F}
 table.tbl.tall.big20 th, table.tbl.tall.big20 td{border:1.5px solid #12343F !important}
 table.tbl.tall.big20 thead th{border:1.5px solid #ffffff !important;background:#1F4E5F !important}
 table.tbl.tall.big20 tfoot td{border:1.5px solid #12343F !important;font-weight:800}
+
+/* بيان كامل لمريض واحد: سطر بيانات المريض تحت العنوان */
+.pheadwrap .pinfo{display:flex;gap:22px;justify-content:center;flex-wrap:wrap;font-size:13.5px;margin:0 0 8px;color:#14232A}
+.pheadwrap .pinfo b{color:#12343F}
+.pheadwrap .pinfo .nidv{direction:ltr;unicode-bidi:embed;display:inline-block;font-weight:700;letter-spacing:.6px}

@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 60;
+const APP_VERSION = 61;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -612,6 +612,7 @@ function viewKS(){
         '<button class="btn teal sm" data-act="ksPdf"'+(p?'':' disabled style="opacity:.45"')+'>كشف PDF</button>'+
         '<button class="btn sm" data-act="ksXls"'+(p?'':' disabled style="opacity:.45"')+'>كشف إكسل</button>'+
       '</div>'+
+      '<button class="btn teal sm" data-act="ksFull" style="width:100%;margin-top:8px'+(p?'':';opacity:.45')+'"'+(p?'':' disabled')+'>تحميل بيان كامل — PDF أو إكسل</button>'+
       (p ? '' : '<div class="sub" style="text-align:center;margin-top:8px">اكتب الرقم القومي فوق الأول</div>')+
     '</div>';
   /* ٣) قائمة المرضى تحت */
@@ -960,6 +961,168 @@ async function exportKSPdf(){
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   showToast('الـPDF نزل على الجهاز');
 }
+/* ===== بيان كامل لمريض واحد: الاسم + الرقم القومي + كل الجلسات المسجّلة ===== */
+function fullStatementRows(nid){
+  const sm = sessionMonths(nid).slice().sort((a,b)=> (a.y*12+a.m) - (b.y*12+b.m));
+  return sm.map(x => {
+    const days = sessionsOf(nid, x.y, x.m).slice().sort((a,b)=>a-b);
+    return { y:x.y, m:x.m, days:days, count: days.length || x.c };
+  });
+}
+function fullStatementParts(p, rows){
+  const h1 = (S.settings.header1 || '').trim();
+  const h2 = S.settings.header2 || 'مستشفى النوبارية المركزي';
+  const head = '<div class="pheadwrap"><div class="phead">'+
+      (h1 ? '<div style="font-size:13px">'+esc(h1)+'</div>' : '')+
+      '<div style="font-size:13px">'+esc(h2)+'</div></div>'+
+    '<div class="ptitle" style="font-size:18px;margin:6px 0 8px">بيان جلسات الغسيل الكلوي — بيان كامل</div>'+
+    '<div class="pinfo">'+
+      '<span><b>الاسم:</b> '+esc(p.name)+'</span>'+
+      '<span><b>الرقم القومي:</b> <span class="nidv">'+esc(p.nid)+'</span></span>'+
+      '<span><b>الجهة:</b> '+esc(govOfPatient(p).label)+'</span>'+
+    '</div></div>';
+  const th = '<tr><th>م</th><th>الشهر</th><th>السنة</th>'+
+    Array.from({length:15},(_,i)=>'<th>'+(i+1)+'</th>').join('')+'<th>الإجمالي</th></tr>';
+  const widths = [5,10,7].concat(Array(15).fill(4.4)).concat([9.5]);
+  const cols = '<colgroup>'+widths.map(w=>'<col style="width:'+w+'%">').join('')+'</colgroup>';
+  const TD = ' style="height:44px;font-size:13px"';
+  const rowHtml = rows.map((r,i) => {
+    const days = Array.from({length:15},(_,k)=>'<td'+TD+'>'+(r.days[k]||'')+'</td>').join('');
+    return '<tr><td'+TD+'>'+(i+1)+'</td><td'+TD+'>'+MONTHS[r.m-1]+'</td><td'+TD+'>'+r.y+'</td>'+days+
+      '<td'+TD+'><b>'+r.count+'</b></td></tr>';
+  });
+  const total = rows.reduce((a,r)=>a+r.count,0);
+  const foot = '<tr><td colspan="3"><b>إجمالي الجلسات</b></td>'+
+    Array.from({length:15},()=>'<td></td>').join('')+'<td><b>'+total+'</b></td></tr>';
+  const signs = '<div class="pfoot">'+
+      '<div class="pf-item"><div class="pf-lbl">المختص</div><div class="pf-line"></div></div>'+
+      '<div class="pf-item"><div class="pf-lbl">مدير الوحدة</div><div class="pf-line"></div></div>'+
+      '<div class="pf-item"><div class="pf-lbl">يعتمد مدير مستشفى</div><div class="pf-line"></div></div>'+
+    '</div>';
+  return { head:head, th:th, cols:cols, rows:rowHtml, foot:foot, signs:signs, total:total };
+}
+function fullFname(ext){
+  const p = S.patients.find(x => x.nid === ui.ksNid);
+  const nm = (p ? p.name : 'مريض').replace(/[\\/:*?"<>|]/g, ' ');
+  return 'بيان كامل - ' + nm + ' - كل الجلسات.' + ext;
+}
+function fullStatementMenu(){
+  const p = S.patients.find(x => x.nid === ui.ksNid);
+  if(!p){ alert('اختار مريض الأول'); return; }
+  const rows = fullStatementRows(p.nid);
+  if(!rows.length){ alert('مفيش جلسات مسجّلة للمريض ده'); return; }
+  const tot = rows.reduce((a,r)=>a+r.count,0);
+  openModal('<h3 style="margin:0 0 4px">تحميل بيان كامل</h3>'+
+    '<div class="sub">'+esc(p.name)+' · '+esc(p.nid)+'</div>'+
+    '<div class="sub" style="margin-top:4px">'+rows.length+' شهر مسجّل · إجمالي '+tot+' جلسة</div>'+
+    '<div class="grid2" style="margin-top:12px;gap:8px">'+
+      '<button class="btn teal sm" data-act="ksFullPdf">تحميل PDF</button>'+
+      '<button class="btn sm" data-act="ksFullXls">تحميل إكسل</button>'+
+    '</div>'+
+    '<div style="margin-top:8px"><button class="btn ghost sm" data-act="closeModal" style="width:100%">إلغاء</button></div>');
+}
+function exportFullStatementXlsx(){
+  const p = S.patients.find(x => x.nid === ui.ksNid);
+  if(!p){ alert('اختار مريض الأول'); return; }
+  const rows = fullStatementRows(p.nid);
+  if(!rows.length){ alert('مفيش جلسات مسجّلة للمريض ده'); return; }
+  if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
+  const aoa = [];
+  aoa.push([scell(S.settings.header2 || 'مستشفى النوبارية المركزي')]);
+  aoa.push([scell('بيان جلسات الغسيل الكلوي — بيان كامل')]);
+  aoa.push([scell('الاسم'), scell(p.name)]);
+  aoa.push([scell('الرقم القومي'), scell(p.nid)]);
+  aoa.push([scell('الجهة'), scell(govOfPatient(p).label)]);
+  aoa.push([]);
+  aoa.push(['م','الشهر','السنة'].concat(Array.from({length:15},(_,i)=>String(i+1))).concat(['الإجمالي']).map(scell));
+  rows.forEach((r,i) => {
+    aoa.push([i+1, scell(MONTHS[r.m-1]), r.y].concat(Array.from({length:15},(_,k)=> r.days[k] || '')).concat([r.count]));
+  });
+  const total = rows.reduce((a,r)=>a+r.count,0);
+  aoa.push([scell('إجمالي الجلسات'),'',''].concat(Array(15).fill('')).concat([total]));
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [5,12,8].concat(Array(15).fill(4)).concat([9]).map(w => ({ wch:w }));
+  ws['!merges'] = [{ s:{r:0,c:0}, e:{r:0,c:18} }, { s:{r:1,c:0}, e:{r:1,c:18} }];
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views:[{ RTL:true }] };
+  XLSX.utils.book_append_sheet(wb, ws, 'بيان كامل');
+  XLSX.writeFile(wb, fullFname('xlsx'));
+}
+async function exportFullStatementPdf(){
+  const p = S.patients.find(x => x.nid === ui.ksNid);
+  if(!p){ alert('اختار مريض الأول'); return; }
+  const rows = fullStatementRows(p.nid);
+  if(!rows.length){ alert('مفيش جلسات مسجّلة للمريض ده'); return; }
+  if(typeof html2canvas === 'undefined' || !window.jspdf){ window.print(); return; }
+  showToast('بجهّز الـPDF…');
+  const parts = fullStatementParts(p, rows);
+  const el = document.getElementById('printArea');
+  const prev = el.getAttribute('style') || '';
+  document.body.classList.add('preview-print');
+  el.setAttribute('style', prev + ';position:fixed;left:-10000px;top:0;display:block;width:1400px;background:#fff;padding:10px');
+  const h2c = o => html2canvas(o, { scale:1.7, backgroundColor:'#ffffff', logging:false, windowWidth:1400 });
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const PER = 20;
+  const chunks = [];
+  for(let i=0;i<parts.rows.length;i+=PER) chunks.push(parts.rows.slice(i, i+PER));
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
+  const pw = 297, ph = 210, m = 4, imgW = pw - m*2;
+  try{
+    let signsCv = null, footHmm = 0;
+    const sBox = document.createElement('div');
+    sBox.setAttribute('style', 'position:fixed;left:-10000px;top:0;width:1400px;background:#fff;padding:8px');
+    sBox.innerHTML = parts.signs;
+    document.body.appendChild(sBox);
+    signsCv = await h2c(sBox);
+    sBox.remove();
+    footHmm = Math.min(16, signsCv.height * imgW / signsCv.width);
+    const maxH = ph - m*2 - footHmm - 3;
+    for(let pi=0; pi<chunks.length; pi++){
+      const isLast = (pi === chunks.length - 1);
+      el.innerHTML = parts.head +
+        '<table class="tbl tall big20">'+parts.cols+'<thead>'+parts.th+'</thead><tbody>'+chunks[pi].join('')+'</tbody>'+
+        (isLast ? '<tfoot>'+parts.foot+'</tfoot>' : '')+'</table>';
+      await sleep(40);
+      const cv = await h2c(el);
+      let imgH = maxH, imgW2 = cv.width * maxH / cv.height;
+      if(imgW2 > imgW){ imgW2 = imgW; imgH = cv.height * imgW / cv.width; }
+      if(pi) pdf.addPage();
+      pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', m + (imgW - imgW2)/2, m, imgW2, imgH);
+      if(signsCv){
+        let sy = m + imgH + 3;
+        if(sy + footHmm > ph - m) sy = ph - m - footHmm;
+        pdf.addImage(signsCv.toDataURL('image/jpeg', 0.92), 'JPEG', m, sy, imgW, footHmm);
+      }
+    }
+  }catch(e){
+    el.setAttribute('style', prev);
+    document.body.classList.remove('preview-print');
+    alert('حصلت مشكلة في تجهيز الـPDF: ' + (e && e.message ? e.message : e));
+    return;
+  }
+  el.setAttribute('style', prev);
+  el.innerHTML = '';
+  document.body.classList.remove('preview-print');
+  const fname = fullFname('pdf');
+  const blob = pdf.output('blob');
+  try{
+    const file = new File([blob], fname, { type:'application/pdf' });
+    if(navigator.canShare && navigator.canShare({ files:[file] })){
+      await navigator.share({ files:[file], title: fname });
+      showToast('الـPDF جاهز — اختار «حفظ في الملفات»');
+      return;
+    }
+  }catch(e){
+    if(e && e.name === 'AbortError') return;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = fname;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  showToast('الـPDF نزل على الجهاز');
+}
 function viewMore(){
   const items = [
     ['ks','🧾','كشف حساب','بيان جلسات لمريض واحد من فترة لفترة'],
@@ -1189,6 +1352,9 @@ document.addEventListener('click', e => {
   else if(a==='ksClear'){ ui.ksNid = ''; ui.ksQ = ''; render(); }
   else if(a==='ksPdf'){ exportKSPdf(); }
   else if(a==='ksXls'){ exportKSExcel(); }
+  else if(a==='ksFull'){ fullStatementMenu(); }
+  else if(a==='ksFullPdf'){ closeModal(); exportFullStatementPdf(); }
+  else if(a==='ksFullXls'){ closeModal(); exportFullStatementXlsx(); }
   else if(a==='exportExcel'){ exportExcel(); }
   else if(a==='listPdf'){ exportListPdf(); }
   else if(a==='listExcel'){ exportListExcel(); }
