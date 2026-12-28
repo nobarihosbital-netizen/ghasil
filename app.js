@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 82;
+const APP_VERSION = 83;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -1668,8 +1668,6 @@ function viewSettings(){
     '<div class="btns">'+
       '<button class="btn teal wide" data-act="forceUpdate">تحديث التطبيق (جيب آخر نسخة)</button>'+
       '<button class="btn teal wide" data-act="saveAll">حفظ الكل — إكسل + نسخة احتياطية</button>'+
-      '<button class="btn wide" data-act="exportExcel">إكسل بكل حاجة (كل الشيتات)</button>'+
-      '<button class="btn ghost wide" data-act="backup">نسخة احتياطية (json)</button>'+
       '<label class="btn ghost wide filelabel">استرجاع نسخة احتياطية<input type="file" class="fileinput" data-mode="json" accept=".json,application/json"></label>'+
       '<label class="btn ghost wide filelabel">استيراد ملف الإكسل الأصلي<input type="file" class="fileinput" data-mode="xlsx" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"></label>'+
       '<button class="btn red wide" data-act="wipe">مسح كل البيانات</button>'+
@@ -1696,8 +1694,7 @@ document.addEventListener('click', e => {
   }
   else if(a==='closeModal'){ closeModal(); }
   else if(a==='savePending'){ savePending(); }
-  else if(a==='saveManyRetry'){ saveManyRetry(); }
-  else if(a==='saveManyOne'){ saveManyOne(+el.dataset.i); }
+  else if(a==='saveBothOne'){ saveBothOne(+el.dataset.i); }
   else if(a==='saveOpen'){ saveOpen(); }
   else if(a==='saveAll'){ exportEverything(); }
   else if(a==='pfilter'){ ui.pfilter = el.dataset.f; render(); }
@@ -2087,21 +2084,7 @@ function buildFullWorkbook(){
 
   return wb;
 }
-function exportEverything(){
-  if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
-  try{
-    const wb = buildFullWorkbook();
-    const xb = buildXlsxBytes(wb, null);
-    if(!xb){ alert('مشكلة في تصنيع الإكسل'); return; }
-    const jb = new TextEncoder().encode(JSON.stringify(S, null, 1));
-    saveMany([
-      makeFile(xb, 'نظام الغسيل الكلوي.xlsx', XLSX_MIME),
-      makeFile(jb, 'الغسيل الكلوي - نسخة احتياطية.json', 'application/json')
-    ]);
-  }catch(e){ alert('مشكلة في الحفظ: ' + ((e && e.message) || e)); }
-}
-
-let __pendingMany = null;
+let __bothFiles = null, __bothDone = [0,0];
 async function shareFiles(files){
   if(!navigator.share || !files || !files.length) return 'fail';
   try{ await navigator.share({ files: files }); return 'ok'; }
@@ -2111,43 +2094,45 @@ async function shareFiles(files){
     return 'fail';
   }
 }
-function saveManyModal(){
-  const fs = __pendingMany || [];
-  openModal('<h3 style="margin:0 0 6px">الملفات جاهزة</h3>'+
-    '<div class="sub" style="word-break:break-word">'+fs.map(f => esc(f.name)).join('<br>')+'</div>'+
-    '<button class="btn teal" data-act="saveManyRetry" style="width:100%;margin-top:12px">حفظ الملفين مع بعض</button>'+
-    fs.map((f,i) => '<button class="btn ghost" data-act="saveManyOne" data-i="'+i+'" style="width:100%;margin-top:8px">حفظ: '+esc(f.name)+'</button>').join('')+
-    '<div class="sub" style="margin-top:8px;text-align:center">على الآيفون: «حفظ في الملفات» ← «التنزيلات». لو سأل: اختار «استبدال».</div>'+
+function bothModal(){
+  const fs = __bothFiles || [];
+  const row = (i, label) => {
+    const done = __bothDone[i];
+    return '<button class="btn '+(done ? 'ghost' : 'teal')+'" data-act="saveBothOne" data-i="'+i+'" style="width:100%;margin-top:8px">'+
+      (done ? '✓ ' : '') + label + (done ? ' — اتحفظ' : '') + '</button>';
+  };
+  openModal('<h3 style="margin:0 0 6px">حفظ النسخة الكاملة</h3>'+
+    '<div class="sub" style="margin-bottom:4px">الآيفون بيحفظ ملف واحد في المرة، عشان يسألك «استبدال» وميعملش نسخ مكررة.</div>'+
+    row(0, '١ — الإكسل: نظام الغسيل الكلوي.xlsx')+
+    row(1, '٢ — النسخة الاحتياطية: json')+
+    '<div class="sub" style="margin-top:8px;text-align:center">في كل مرة: «حفظ في الملفات» ← نفس المجلد ← «استبدال».</div>'+
     (__saveErr ? '<div class="sub" style="margin-top:6px;text-align:center;color:#B3261E">'+esc(__saveErr)+'</div>' : '')+
-    '<div style="margin-top:8px"><button class="btn ghost sm" data-act="closeModal" style="width:100%">إلغاء</button></div>');
+    '<div style="margin-top:10px"><button class="btn ghost sm" data-act="closeModal" style="width:100%">تم / إغلاق</button></div>');
 }
-async function saveMany(files){
-  __saveErr = '';
-  files = (files || []).filter(Boolean);
-  if(!files.length){ alert('مفيش ملفات'); return; }
-  __pendingMany = files;
-  __pendingFile = files[0];
-  __pendingName = files[0].name;
-  const r = await shareFiles(files);
-  if(r === 'ok'){ showToast('اتحفظوا — لو سأل: اختار «استبدال»'); return; }
-  if(r === 'abort') return;
-  saveManyModal();
+function exportEverything(){
+  if(typeof XLSX === 'undefined'){ alert('مكتبة الإكسل مش محمّلة'); return; }
+  try{
+    const wb = buildFullWorkbook();
+    const xb = buildXlsxBytes(wb, null);
+    if(!xb){ alert('مشكلة في تصنيع الإكسل'); return; }
+    const jb = new TextEncoder().encode(JSON.stringify(S, null, 1));
+    __bothFiles = [
+      makeFile(xb, 'نظام الغسيل الكلوي.xlsx', XLSX_MIME),
+      makeFile(jb, 'الغسيل الكلوي - نسخة احتياطية.json', 'application/json')
+    ];
+    __bothDone = [0,0];
+    __saveErr = '';
+    bothModal();
+  }catch(e){ alert('مشكلة في الحفظ: ' + ((e && e.message) || e)); }
 }
-async function saveManyRetry(){
-  const fs = __pendingMany || [];
-  const r = await shareFiles(fs);
-  if(r === 'ok'){ closeModal(); showToast('اتحفظوا — لو سأل: اختار «استبدال»'); return; }
-  if(r === 'abort') return;
-  saveManyModal();
-}
-async function saveManyOne(i){
-  const fs = __pendingMany || [];
-  const f = fs[i];
+async function saveBothOne(i){
+  const f = (__bothFiles || [])[i];
   if(!f) return;
+  __saveErr = '';
   const r = await shareFiles([f]);
-  if(r === 'ok'){ showToast('اتحفظ — لو سأل: اختار «استبدال»'); return; }
+  if(r === 'ok'){ __bothDone[i] = 1; bothModal(); showToast('اتحفظ — لو سأل: «استبدال»'); return; }
   if(r === 'abort') return;
-  saveManyModal();
+  bothModal();
 }
 /* ---------- backup / restore / import ---------- */
 async function backup(){
