@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 70;
+const APP_VERSION = 75;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -1183,6 +1183,18 @@ function addSessionsAndSearchSheets(wb){
     aoa1.push(row);
   });
   const lastPatientRow = aoa1.length;                     // آخر صف مرضى (قبل صف الإجمالي)
+  const stMap1 = [['A1', 13]];
+  months.forEach((x,i) => { if(i === 0 || months[i-1].y !== x.y) stMap1.push([ks3col(5+i)+'2', 14]); });
+  ['A','B','C','D'].forEach(c => stMap1.push([c+'3', 15]));
+  months.forEach((x,i) => stMap1.push([ks3col(5+i)+'3', 23]));
+  pts.forEach((p,i) => {
+    const r = 4 + i;
+    stMap1.push(['A'+r, 19], ['B'+r, 17], ['C'+r, 16], ['D'+r, 18]);
+    months.forEach((x,j) => { if(monthCount(p.nid, x.y, x.m)) stMap1.push([ks3col(5+j)+r, 20]); });
+  });
+  const totRow1 = 4 + pts.length;
+  stMap1.push(['C'+totRow1, 21]);
+  months.forEach((x,j) => stMap1.push([ks3col(5+j)+totRow1, 22]));
   const totalRow = [scell(''), scell(''), scell('الإجمالي'), scell('')];
   months.forEach((x,i) => {
     const col = ks3col(5 + i);
@@ -1205,9 +1217,15 @@ function addSessionsAndSearchSheets(wb){
 
   /* ---------- شيت ٢: كشف حساب بتصميم «نموذج ٣» ---------- */
   const SH = "'بيان الجلسات'!";
-  const first = months[0], lastM = months[months.length-1];
+  const allM = matrixMonths();
+  const baseKey = allM.length ? (allM[0].y*12 + allM[0].m) : 0;
+  let ksm = [];
+  try{ ksm = ksMonths(); }catch(e){ ksm = []; }
+  if(!ksm.length) ksm = allM.slice(0, 12);
+  if(ksm.length > 60) ksm = ksm.slice(0, 60);
+  const first = ksm[0], lastM = ksm[ksm.length-1];
   const LIST0 = 14;
-  const LISTN = months.length;
+  const LISTN = ksm.length;
   const LAST = LIST0 + LISTN - 1;
   const helperRange = '$J$'+LIST0+':$J$'+LAST;
   const cntRange = '$K$'+LIST0+':$K$'+LAST;
@@ -1235,8 +1253,9 @@ function addSessionsAndSearchSheets(wb){
       { t:'n', f:'IF($A'+rn+'="","",INDEX('+cntRange+',MATCH($A'+rn+','+helperRange+',0)))' }
     ];
     while(row.length < 9) row.push('');
-    row.push({ t:'n', v: xlSerial(months[i].y, months[i].m, 1), z:'mmm-yy' });
-    row.push({ t:'n', f:'IF($B$6="",0,IF(OR($J'+rn+'<$B$8,$J'+rn+'>$B$9),0,SUMIFS('+SH+'$'+ks3col(5+i)+':$'+ks3col(5+i)+','+SH+'$B:$B,TEXT($B$6,"0"))))' });
+    row.push({ t:'n', v: xlSerial(ksm[i].y, ksm[i].m, 1), z:'mmm-yy' });
+    const mcol = ks3col(5 + ((ksm[i].y*12 + ksm[i].m) - baseKey));
+    row.push({ t:'n', f:'IF($B$6="",0,IF(OR($J'+rn+'<$B$8,$J'+rn+'>$B$9),0,SUMIFS('+SH+'$'+mcol+':$'+mcol+','+SH+'$B:$B,TEXT($B$6,"0"))))' });
     aoa2.push(row);
   }
   aoa2.push([scell('الإجمالي'), { t:'n', f:'IF($B$6="","",SUM('+cntRange+'))' }, '', '']);
@@ -1245,13 +1264,18 @@ function addSessionsAndSearchSheets(wb){
   aoa2.push([scell('المختص'), scell('مدير الوحدة'), scell('يعتمد مدير المستشفى'), '']);
 
   const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
-  ws2['!cols'] = [{ wch:26 }, { wch:18 }, { wch:14 }, { wch:14 }, { wch:3 }, { wch:3 }, { wch:3 }, { wch:3 }, { wch:3 }, { wch:8, hidden:true }, { wch:8, hidden:true }];
+  ws2['!cols'] = [{ wch:30 }, { wch:18 }, { wch:22 }, { wch:14 }, { wch:3 }, { wch:3 }, { wch:3 }, { wch:3 }, { wch:3 }, { wch:8, hidden:true }, { wch:8, hidden:true }];
   ws2['!rows'] = [{ hpt:26 }, { hpt:18 }];
-  ws2['!merges'] = [
+  ws2['!rows'][SIG_ROW-1] = { hpt:30 };
+  const merges2 = [
     { s:{r:0,c:0}, e:{r:0,c:3} }, { s:{r:1,c:0}, e:{r:1,c:3} }, { s:{r:3,c:0}, e:{r:3,c:3} },
     { s:{r:4,c:1}, e:{r:4,c:3} }, { s:{r:6,c:1}, e:{r:6,c:3} },
-    { s:{r:9,c:1}, e:{r:9,c:3} }, { s:{r:10,c:1}, e:{r:10,c:3} }
+    { s:{r:9,c:1}, e:{r:9,c:3} }, { s:{r:10,c:1}, e:{r:10,c:3} },
+    { s:{r:12,c:1}, e:{r:12,c:3} }
   ];
+  for(let i=0; i<LISTN; i++) merges2.push({ s:{r:LIST0-1+i,c:1}, e:{r:LIST0-1+i,c:3} });
+  merges2.push({ s:{r:TOTAL_ROW-1,c:1}, e:{r:TOTAL_ROW-1,c:3} });
+  ws2['!merges'] = merges2;
   const stMap = [['A1',0], ['A2',1], ['A4',2]];
   ['A5','A6','A7','A8','A9','A10','A11'].forEach(a => stMap.push([a,3]));
   ['B5','B7','B10','B11'].forEach(a => stMap.push([a,4]));
@@ -1261,6 +1285,7 @@ function addSessionsAndSearchSheets(wb){
   stMap.push(['A'+TOTAL_ROW,8], ['B'+TOTAL_ROW,9]);
   ['A','B','C'].forEach(c => stMap.push([c+SIG_ROW,10]));
   window.__ksStyleMap = stMap;
+  window.__mxStyleMap = stMap1;
   window.__ksListRef = helperRange;
 
   XLSX.utils.book_append_sheet(wb, ws2, 'كشف حساب');
@@ -1294,7 +1319,8 @@ function ksStylesPatch(stylesXml){
     '<border>'+sides('thin','FF9FB8BF')+'<diagonal/></border>',
     '<border>'+ln('left','thin','FF9FB8BF')+ln('right','thin','FF9FB8BF')+ln('top','medium','FF12343F')+ln('bottom','medium','FF12343F')+'<diagonal/></border>',
     '<border><left/><right/>'+ln('top','dotted','FF12343F')+'<bottom/><diagonal/></border>',
-    '<border>'+sides('thin','FF12343F')+'<diagonal/></border>'
+    '<border>'+sides('thin','FF12343F')+'<diagonal/></border>',
+    '<border><left/><right/>'+ln('top','hair','FFDCE5E8')+ln('bottom','hair','FFDCE5E8')+'<diagonal/></border>'
   ];
   const xf = (f, fill, b, h, fmt) => '<xf numFmtId="'+(fmt||0)+'" fontId="'+(nFonts+f)+'" fillId="'+(fill==null?0:nFills+fill)+'" borderId="'+(b==null?0:nBorders+b)+'" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="'+(h||'center')+'" vertical="center" wrapText="1"/></xf>';
   const xfs = [
@@ -1306,11 +1332,22 @@ function ksStylesPatch(stylesXml){
     xf(2, 1, 0, 'center'),
     xf(5, null, 0, 'center'),
     xf(5, null, 0, 'center', NF),
-    xf(7, 0, 1, 'center'),
-    xf(4, 2, 1, 'center'),
+    xf(7, 1, 0, 'center'),
+    xf(4, 2, 0, 'center'),
     xf(6, null, 2, 'center'),
     xf(4, 3, 3, 'center'),
-    xf(5, 3, 3, 'center', NF)
+    xf(5, 3, 3, 'center', NF),
+    xf(0, null, null, 'center'),          // 13 عنوان بيان الجلسات
+    xf(2, 1, 0, 'center'),                // 14 صف السنة
+    xf(2, 0, 0, 'center'),                // 15 رأس الجدول
+    xf(4, null, 4, 'right'),              // 16 اسم المريض
+    xf(5, null, 4, 'center'),             // 17 رقم قومي
+    xf(5, null, 4, 'center'),             // 18 جهة
+    xf(5, null, 4, 'center'),             // 19 م
+    xf(6, 2, 0, 'center'),                // 20 خلية فيها جلسات
+    xf(2, 0, 0, 'center'),                // 21 صف الإجمالي
+    xf(4, 2, 0, 'center'),                // 22 رقم الإجمالي
+    xf(2, 0, 0, 'center', NF)             // 23 رأس شهر (بتنسيق mmm-yy)
   ];
   let out = stylesXml;
   out = out.replace('</fonts>', fonts.join('')+'</fonts>');
@@ -1330,13 +1367,13 @@ function ksStylesPatch(stylesXml){
   return { xml: out, base: nXfs };
 }
 function ksApplyStyles(sheetXml, styleMap, base){
-  styleMap.forEach(pair => {
-    const addr = pair[0], idx = base + pair[1];
-    const re = new RegExp('<c r="'+addr+'"([^>]*?)(\\/?)>');
-    sheetXml = sheetXml.replace(re, (m, attrs, slash) =>
-      '<c r="'+addr+'"'+attrs.replace(/ s="\d+"/, '')+' s="'+idx+'"'+slash+'>');
+  const m2 = {};
+  for(let i=0;i<styleMap.length;i++){ m2[styleMap[i][0]] = base + styleMap[i][1]; }
+  return sheetXml.replace(/<c r="([A-Z]+\d+)"([^>]*?)(\/?)>/g, (m, addr, attrs, slash) => {
+    const st = m2[addr];
+    if(st == null) return m;
+    return '<c r="'+addr+'"'+attrs.replace(/ s="\d+"/, '')+' s="'+st+'"'+slash+'>';
   });
-  return sheetXml;
 }
 
 function xlsxSaveWithPickers(wb, fname, listRef){
@@ -1351,6 +1388,9 @@ function xlsxSaveWithPickers(wb, fname, listRef){
     if(idx > 0 && map[key]){
       const dec = new TextDecoder('utf-8'), enc = new TextEncoder();
       const styleMap = window.__ksStyleMap || [];
+      const mxMap = window.__mxStyleMap || [];
+      const mxIdx = (wb.SheetNames || []).indexOf('بيان الجلسات') + 1;
+      const mxKey = mxIdx > 0 ? 'xl/worksheets/sheet' + mxIdx + '.xml' : null;
       let styleBase = 0;
       const files = [];
       let stylesXml = null;
@@ -1375,6 +1415,10 @@ function xlsxSaveWithPickers(wb, fname, listRef){
             '</dataValidations>';
             if(xml.indexOf('<dataValidations') < 0) xml = xml.replace('</worksheet>', dv + '</worksheet>');
           }
+          data = enc.encode(xml);
+        } else if(n === mxKey && mxMap.length){
+          let xml = dec.decode(data);
+          xml = ksApplyStyles(xml, mxMap, styleBase);
           data = enc.encode(xml);
         } else if(n === 'xl/styles.xml' && stylesXml){
           data = enc.encode(stylesXml);
