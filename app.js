@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 86;
+const APP_VERSION = 89;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -269,6 +269,7 @@ function render(){
   else if(route==='dash') v.innerHTML = viewDash();
   else if(route==='ks') v.innerHTML = viewKS();
   else if(route==='settings') v.innerHTML = viewSettings();
+  else if(route==='expiring') v.innerHTML = viewExpiring();
   else v.innerHTML = viewPatients();
   saveNav();
 }
@@ -308,6 +309,89 @@ function filteredPatients(){
   }
   return list;
 }
+function expiringWindow(){
+  const t = todayISO();
+  const d = new Date(t + 'T00:00:00');
+  const y = d.getFullYear(), m = d.getMonth() + 1;
+  const ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1;
+  return {
+    today: t,
+    curStart: isoOf(y, m, 1),
+    curEnd: isoOf(y, m, lastDay(y, m)),
+    nextEnd: isoOf(ny, nm, lastDay(ny, nm)),
+    curLabel: MONTHS[m-1] + ' ' + y,
+    nextLabel: MONTHS[nm-1] + ' ' + ny
+  };
+}
+function expiringRows(){
+  const w = expiringWindow();
+  const seen = {}, out = [];
+  const addRow = (o) => {
+    const key = String(o.nid || '') + '|' + o.end;
+    if(seen[key]) return;
+    seen[key] = 1;
+    const days = Math.round((new Date(o.end + 'T00:00:00') - new Date(w.today + 'T00:00:00')) / 86400000);
+    let label, cls;
+    if(days < 0){ label = 'منتهي'; cls = 'p-exp'; }
+    else if(days === 0){ label = 'ينتهي النهاردة'; cls = 'p-near'; }
+    else { label = 'قرب ينتهي'; cls = 'p-near'; }
+    out.push({
+      p: o.p || null, name: o.name, nid: o.nid, end: o.end, days: days,
+      thisMonth: o.end <= w.curEnd, label: label, cls: cls,
+      file: o.file || '', dec: o.dec || '', sess: o.sess || 0, inRenew: !!o.inRenew
+    });
+  };
+  /* ١) حالات شيت التجديد: قرارها خلص وماتجددتش */
+  (S.renew || []).forEach(r => {
+    if(!r.end) return;
+    if(r.end < w.curStart || r.end > w.nextEnd) return;
+    const p = (S.patients || []).find(x => String(x.nid) === String(r.nid)) || null;
+    if(p && p.exitReason) return;
+    addRow({ p:p, name: r.name, nid: r.nid, end: r.end,
+      file: p ? (p.sysCode || '') : '', dec: r.dec || (p ? p.dec : ''),
+      sess: totalSessions(r.nid), inRenew: true });
+  });
+  /* ٢) المرضى الحاليين */
+  const inRenew = {};
+  (S.renew || []).forEach(r => { if(r.nid) inRenew[String(r.nid)] = 1; });
+  (S.patients || []).forEach(p => {
+    if(p.exitReason) return;
+    if(!p.end) return;
+    if(p.end < w.curStart || p.end > w.nextEnd) return;
+    if(inRenew[String(p.nid)]) return;               /* ظاهر خلاص من ملف التجديد */
+    addRow({ p:p, name: p.name, nid: p.nid, end: p.end,
+      file: p.sysCode || '', dec: p.dec || '', sess: totalSessions(p.nid), inRenew: false });
+  });
+  out.sort((a,b) => (a.end < b.end ? -1 : (a.end > b.end ? 1 : 0)));
+  return out;
+}
+function daysText(d){
+  if(d < 0) return 'متأخر ' + Math.abs(d) + ' يوم';
+  if(d === 0) return 'باقي ٠ يوم';
+  return 'باقي ' + d + ' يوم';
+}
+function viewExpiring(){
+  const w = expiringWindow();
+  const rows = expiringRows();
+  const late = rows.filter(r => r.days < 0).length;
+  const soon = rows.length - late;
+  const body = rows.map(r =>
+    '<div class="rowline"'+(r.p ? ' data-act="edit" data-id="'+r.p.id+'"' : '')+'>'+
+      '<div style="min-width:0"><div class="nm">'+esc(r.name)+'</div>'+
+        '<div class="meta">'+esc(r.nid)+(r.file ? (' · ملف '+esc(r.file)) : '')+(r.dec ? (' · قرار '+esc(r.dec)) : '')+' · ينتهي '+fmt(r.end)+' · <b>'+daysText(r.days)+'</b></div>'+
+        '<div class="meta">جلسات مسجّلة: <b>'+r.sess+'</b> · '+(r.thisMonth ? w.curLabel : w.nextLabel)+(r.inRenew ? ' · في ملف التجديد' : '')+'</div></div>'+
+      '<div class="side"><span class="pill '+r.cls+'">'+r.label+'</span></div></div>').join('');
+  return '<h2>قرارات منتهية وقرب تنتهي</h2>'+
+    '<div class="sub">قرارات '+esc(w.curLabel)+' اللي خلصت وماتجددتش + كل اللي بينتهي في '+esc(w.nextLabel)+' لحد آخر الشهر — مرتبة بتاريخ الانتهاء</div>'+
+    '<div class="card" style="padding:10px;margin-bottom:10px">'+
+      '<div style="display:flex;gap:8px;justify-content:space-between;text-align:center">'+
+        '<div style="flex:1"><div style="font-size:20px;font-weight:900;color:#B3261E">'+late+'</div><div class="sub">منتهي</div></div>'+
+        '<div style="flex:1"><div style="font-size:20px;font-weight:900;color:#B26A00">'+soon+'</div><div class="sub">لسه بينتهي</div></div>'+
+        '<div style="flex:1"><div style="font-size:20px;font-weight:900;color:#1B5E6E">'+rows.length+'</div><div class="sub">الإجمالي</div></div>'+
+      '</div></div>'+
+    (body || '<div class="empty">مفيش قرارات في الفترة دي</div>')+
+    '<div class="sub" style="text-align:center;margin-top:8px">دوس على أي حالة تفتحها وتجددها</div>';
+}
 function viewPatients(){
   const list = filteredPatients();
   const rows = list.slice(0, 300).map(p => {
@@ -321,6 +405,7 @@ function viewPatients(){
   }).join('');
   return ''+
   '<div class="btns" style="margin-bottom:10px">'+
+    '<button class="btn teal sm" data-act="go" data-r="expiring">⏰ قرارات منتهية وقرب تنتهي</button>'+
     '<label class="btn ghost sm filelabel">📥 رفع ملف الجلسات'+
       '<input type="file" class="fileinput" data-mode="sess" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">'+
     '</label>'+
@@ -1540,6 +1625,7 @@ function viewMore(){
     ['gov','🏛️','كشف الجهات', S.gov.length+' حالة'],
     ['renew','🔁','التجديد', S.renew.length+' حالة'],
     ['archive','🗄️','الأرشيف', S.archive.length+' حالة'],
+    ['expiring','⏰','قرارات منتهية وقرب تنتهي', expiringRows().length+' حالة محتاجة متابعة'],
     ['search','🔎','بحث شامل',''],
     ['dash','📊','لوحة المتابعة',''],
     ['settings','⚙️','إعدادات وتصدير','']
@@ -2119,6 +2205,19 @@ function buildFullWorkbook(){
   const ws6 = XLSX.utils.aoa_to_sheet(a6);
   ws6['!cols'] = [5,28,17,12,12,12,14,12,11,30].map(w => ({wch:w}));
   XLSX.utils.book_append_sheet(wb, ws6, 'أرشيف المحوّلين');
+
+  // قرارات منتهية / قرب تنتهي
+  const we = expiringWindow();
+  const a7 = [[scell('قرارات منتهية وقرب تنتهي — ' + we.curLabel + ' (اللي خلص وماتجددش) + ' + we.nextLabel + ' كله')],
+    ['م','الاسم','الرقم القومي','رقم الملف','رقم القرار','انتهاء القرار','الحالة','الأيام (سالب = متأخر)','عدد الجلسات','الشهر'].map(scell)];
+  expiringRows().forEach((r,i) => {
+    a7.push([i+1, scell(r.name), scell(r.nid), scell(r.file), scell(r.dec), fmt(r.end),
+      scell(r.label), r.days, r.sess, scell(r.thisMonth ? we.curLabel : we.nextLabel)]);
+  });
+  const ws7 = XLSX.utils.aoa_to_sheet(a7);
+  ws7['!cols'] = [5,30,17,14,15,13,15,12,11,14].map(w => ({wch:w}));
+  ws7['!merges'] = [{ s:{r:0,c:0}, e:{r:0,c:9} }];
+  XLSX.utils.book_append_sheet(wb, ws7, 'قرارات منتهية');
 
   // بيان الجلسات + كشف حساب (شيت لكل تاب)
   let __ksRef = null;
