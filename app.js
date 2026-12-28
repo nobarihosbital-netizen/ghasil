@@ -1,7 +1,7 @@
 'use strict';
 /* نظام الغسيل الكلوي — تطبيق أوفلاين. البيانات على الجهاز فقط. */
 const KEY = 'ghasil_v1';
-const APP_VERSION = 55;
+const APP_VERSION = 57;
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const EXIT_REASONS = ['انقطاع','وفاه','نقل','زرع'];
 const DEFAULT_SETTINGS = {
@@ -95,6 +95,22 @@ function statusOf(p){
 }
 function daysLeft(p){ if(!p.end) return null; return Math.round((new Date(p.end) - new Date(todayISO())) / 86400000); }
 function govOf(nid){ const g = S.gov.find(x => x.nid === nid); return g ? g.g : ''; }
+function govLabel(raw){
+  const t = String(raw || '').trim();
+  if(!t) return { rank: 9, label: 'بدون جهة' };
+  if(/نفق/.test(t)) return { rank: 1, label: 'نفقة دولة' };
+  if(/تأمين|تامين/.test(t)) return { rank: 2, label: 'تأمين صحي' };
+  if(/تعاقد/.test(t)) return { rank: 3, label: 'تعاقد' };
+  return { rank: 4, label: t };
+}
+function govOfPatient(p){ return govLabel(govOf(p.nid)); }
+function sortByGov(list){
+  return list.slice().sort((x, y) => {
+    const gx = govOfPatient(x), gy = govOfPatient(y);
+    if(gx.rank !== gy.rank) return gx.rank - gy.rank;
+    return String(x.name || '').localeCompare(String(y.name || ''), 'ar');
+  });
+}
 function govNames(){ return Array.from(new Set(S.gov.map(g => (g.g||'').trim()).filter(Boolean))).sort(); }
 function syncGov(oldNid, nid, g, name){
   const val = (g||'').trim();
@@ -574,7 +590,7 @@ function viewKS(){
   if(p){
     out += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px">'+
         '<div style="min-width:0"><div style="font-weight:700;font-size:14px">'+esc(p.name)+'</div>'+
-        '<div style="font-size:11.5px;color:#5A6672">'+esc(p.nid)+(govOf(p.nid)?' · '+esc(govOf(p.nid)):'')+'</div></div>'+
+        '<div style="font-size:11.5px;color:#5A6672">'+esc(p.nid)+' · '+esc(govOfPatient(p).label)+'</div></div>'+
         '<button class="btn ghost sm" data-act="ksClear">تغيير</button>'+
       '</div>';
   }
@@ -602,11 +618,14 @@ function viewKS(){
   if(!p){
     let list = S.patients;
     if(qd || q) list = list.filter(x => (qd && (x.nid||'').indexOf(qd) >= 0) || (q && (x.name||'').indexOf(q) >= 0));
+    list = sortByGov(list);
     out += '<div class="card" style="padding:10px;margin-top:10px">'+
-      '<div class="sub" style="margin:0 0 6px">أو اختار من القائمة</div>'+
-      (list.slice(0,30).map(x => '<div class="rowline" data-act="ksPick" data-nid="'+esc(x.nid)+'">'+
-        '<div style="min-width:0"><div class="nm">'+esc(x.name)+'</div><div class="meta">'+esc(x.nid)+(govOf(x.nid)?' · '+esc(govOf(x.nid)):'')+'</div></div>'+
-        '<div class="side">›</div></div>').join('') || '<div class="empty">مفيش نتائج — جرّب جزء من الرقم</div>')+
+      '<div class="sub" style="margin:0 0 6px">أو اختار من القائمة — مرتبة بالجهة: نفقة دولة · تأمين صحي · تعاقد</div>'+
+      (list.slice(0,60).map(x => { const gl = govOfPatient(x);
+        return '<div class="rowline" data-act="ksPick" data-nid="'+esc(x.nid)+'">'+
+        '<div style="min-width:0"><div class="nm">'+esc(x.name)+'</div><div class="meta">'+esc(x.nid)+'</div></div>'+
+        '<div class="side" style="display:flex;align-items:center;gap:6px"><span class="pill '+(gl.rank===1?'p-saleem':(gl.rank===2?'p-near':(gl.rank===3?'p-exit':'p-none')))+'" style="font-size:10.5px">'+esc(gl.label)+'</span><span>›</span></div></div>';
+      }).join('') || '<div class="empty">مفيش نتائج — جرّب جزء من الرقم</div>')+
       '</div>';
   } else if(st && st.total === 0){
     out += '<div class="sub" style="text-align:center;margin-top:10px">مفيش جلسات مسجّلة للمريض في الفترة دي</div>';
@@ -673,7 +692,7 @@ function ks3PageHtml(rows, p, st, nMonths, pageIdx, pageCount){
       '<div class="cap">بيانات المريض</div>'+
       '<div class="row big"><div class="k">الاسم</div><div class="v">'+esc(p.name)+'</div></div>'+
       '<div class="row nid"><div class="k">الرقم القومي</div><div class="v">'+esc(p.nid)+'</div></div>'+
-      '<div class="row"><div class="k">الجهة</div><div class="v">'+esc(gv || '—')+'</div></div>'+
+      '<div class="row"><div class="k">الجهة</div><div class="v">'+esc(govLabel(gv).label)+'</div></div>'+
       '<div class="row"><div class="k">الفترة</div><div class="v">'+period+'</div></div>'+
       '<div class="row"><div class="k">عدد الشهور</div><div class="v">'+nMonths+' شهر</div></div>'+
       '<div class="row"><div class="k">إجمالي الجلسات</div><div class="v" style="font-size:26px">'+st.total+'</div></div>'+
@@ -1215,29 +1234,34 @@ document.addEventListener('change', e => {
 /* ---------- print ---------- */
 function buildPrint(mode){
   const uptoTotal = (mode === 'total');   // كشف حساب تجهيز: لحد عمود الإجمالي
-  const y = ui.mY, m = ui.mM, list = monthPatients(y, m);
+  const y = ui.mY, m = ui.mM;
+  let list = monthPatients(y, m);
+  if(uptoTotal) list = sortByGov(list);
   const monthTxt = MONTHS[m-1] + ' ' + y;
   const title = uptoTotal ? ('كشف حساب تجهيز — عدد الجلسات الغسيل الكلوي شهري — ' + monthTxt)
                           : ('بيان عدد الجلسات الغسيل الكلوي شهري — ' + monthTxt);
   const h1 = (S.settings.header1 || '').trim();
   const head = '<div class="pheadwrap"><div class="phead">'+(h1 ? '<div>'+esc(h1)+'</div>' : '')+'<div>'+esc(S.settings.header2)+'</div></div>'+
     '<div class="ptitle">'+title+'</div></div>';
-  const th = '<tr><th>م</th><th>الرقم القومي</th><th>الاسم</th><th>الشهر</th><th>السنة</th>'+
+  const th = '<tr><th>م</th><th>الرقم القومي</th><th>الاسم</th>'+
+    (uptoTotal ? '<th>الجهة</th>' : '')+
+    '<th>الشهر</th><th>السنة</th>'+
     Array.from({length:15},(_,i)=>'<th>'+(i+1)+'</th>').join('')+
     '<th>الإجمالي</th>'+(uptoTotal ? '' : '<th>ملاحظات</th><th>البيان التلقائي</th>')+'</tr>';
   const rowArr = list.map((p,i) => {
     const days = sessionsOf(p.nid, y, m);
     return '<tr><td>'+(i+1)+'</td><td>'+esc(p.nid)+'</td><td style="text-align:right">'+esc(p.name)+'</td>'+
+      (uptoTotal ? '<td style="text-align:right;font-size:8px">'+esc(govOfPatient(p).label)+'</td>' : '')+
       '<td>'+MONTHS[m-1]+'</td><td>'+y+'</td>'+
       Array.from({length:15},(_,k)=>'<td>'+(days[k]||'')+'</td>').join('')+
       '<td>'+(uptoTotal ? '' : '<b>'+monthCount(p.nid, y, m)+'</b>')+'</td>'+(uptoTotal ? '' : '<td></td><td style="text-align:right;font-size:7.5px;white-space:normal">'+esc(statement(p.nid,y,m)).replace(/\n/g,'<br>')+'</td>')+'</tr>';
   });
   const body = rowArr.join('');
   const total = list.reduce((a,p)=>a+monthCount(p.nid,y,m),0);
-  const foot = '<tr><td colspan="5"><b>الإجمالي الكلي</b></td>'+Array.from({length:15},()=>'<td></td>').join('')+
+  const foot = '<tr><td colspan="'+(uptoTotal ? 6 : 5)+'"><b>الإجمالي الكلي</b></td>'+Array.from({length:15},()=>'<td></td>').join('')+
     '<td>'+(uptoTotal ? '' : '<b>'+total+'</b>')+'</td>'+(uptoTotal ? '' : '<td colspan="2"></td>')+'</tr>';
   const widths = uptoTotal
-    ? [4, 12, 17, 6, 4].concat(Array(15).fill(3.4)).concat([6])          // م، قومي، اسم، شهر، سنة، 15 يوم، إجمالي
+    ? [3.5, 11, 14, 8.5, 4.5, 3.5].concat(Array(15).fill(3.3)).concat([5])   // م، قومي، اسم، جهة، شهر، سنة، 15 يوم، إجمالي
     : [3.5, 11, 13, 5, 4].concat(Array(15).fill(2.8)).concat([5, 6, 10.5]);
   const cols = '<colgroup>'+widths.map(w => '<col style="width:'+w+'%">').join('')+'</colgroup>';
   const signs = '<div class="pfoot">'+
