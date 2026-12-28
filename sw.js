@@ -1,4 +1,4 @@
-const CACHE = 'ghasil-v87';
+const CACHE = 'ghasil-v90';
 const SHELL = [
   './', './index.html',
   './style.css?v=43', './app.js?v=43',
